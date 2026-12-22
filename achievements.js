@@ -194,6 +194,7 @@ function showAchievementNotification(scene, achievement) {
         icon: 'trophy',
         title: 'Achievement Unlocked!',
         body: achievement.name,
+        belowHud: !UI.isOpen(),
         duration: _ACH_TOAST_IN + _ACH_TOAST_HOLD
     });
 

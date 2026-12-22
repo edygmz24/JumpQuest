@@ -66,7 +66,7 @@ function goalPoleIntercept(scene) {
     goalResult = { pole: tier.points, time: timePoints };
     score += tier.points + timePoints;
     if (tier.coins && typeof earnCoins === 'function') earnCoins(tier.coins);
-    scoreText.setText(formatScoreHUD(score, highScores['level' + currentLevelIndex] || 0));
+    Hud.setScore(score);
 
     // Hold on to the pole
     controlLocked = true;
@@ -81,7 +81,7 @@ function goalPoleIntercept(scene) {
 
     const grabY = player.y;
     showScorePopup(scene, goalPole.x, grabY - 30, `${tier.label ? tier.label + ' ' : ''}+${tier.points}`, '#ffe680');
-    spawnParticles(scene, goalPole.x, grabY, 0xffe680, tier.coins ? 18 : 8, 70);
+    Juice.goal(goalPole.x, grabY, !!tier.coins);
     playSound(tier.coins ? 'powerup' : 'checkpoint');
     if (tier.coins) shakeCamera(scene, 18, 120);
 
@@ -199,25 +199,16 @@ function buildBonusRound(scene) {
             ctx.fillStyle = '#ffffff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('5', 12, 16.5);
         });
     }
-    const clock = wideUI(scene.add.text(VIEW_W / 2, 40, String(BONUS_SECONDS), {
-        fontSize: '34px', fill: '#ffe680', fontStyle: 'bold', stroke: '#0a1220', strokeThickness: 5
-    }));
-    clock.setOrigin(0.5, 0).setScrollFactor(0).setDepth(100);
-    bonusState = { time: BONUS_SECONDS * 1000, next: 600, coins: [], caught: 0, clock: clock, over: false };
-    const banner = scene.add.text(400, 200, 'BONUS ROUND!\nCatch the coins', {
-        fontSize: '30px', fill: '#ffe680', fontStyle: 'bold', align: 'center', stroke: '#0a1220', strokeThickness: 5
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(1200);
-    scene.tweens.add({ targets: banner, alpha: 0, duration: 500, delay: 1400, onComplete: () => banner.destroy() });
+    Hud.bonus(BONUS_SECONDS);
+    Hud.card({ caption: 'CATCH THE COINS', name: 'BONUS ROUND', color: 0xffd34d, wait: 0.2 });
+    bonusState = { time: BONUS_SECONDS * 1000, next: 600, coins: [], caught: 0, over: false };
 }
 
 function updateBonusRound(scene, delta) {
     const b = bonusState;
     if (!b || b.over) return;
-    // The HUD is built after this round is set up, so it is labelled here
-    if (!b.named && levelNameText && levelNameText.scene) { levelNameText.setText('BONUS ROUND'); b.named = true; }
     b.time -= delta;
-    b.clock.setText(String(Math.max(0, Math.ceil(b.time / 1000))));
-    if (b.time < 5000) b.clock.setColor(Math.floor(b.time / 250) % 2 ? '#ff6b5a' : '#ffe680');
+    Hud.setBonus(b.time);
 
     // The shower
     b.next -= delta;
@@ -239,7 +230,7 @@ function updateBonusRound(scene, delta) {
         if (caught) {
             b.caught += c.worth;
             if (typeof earnCoins === 'function') earnCoins(c.worth);
-            if (walletText && typeof getDisplayCoins === 'function') walletText.setText(`● ${getDisplayCoins()}`);
+            Hud.setCoins(getDisplayCoins(), c.img.x, c.img.y);
             spawnParticles(scene, c.img.x, c.img.y, c.worth > 1 ? 0x4bb8ff : 0xffd34d, c.worth > 1 ? 10 : 4, 45);
             if (c.worth > 1) showScorePopup(scene, c.img.x, c.img.y - 16, '+5', '#8fd4ff');
             playSound('coin');
@@ -261,7 +252,6 @@ function endBonusRound(scene) {
     if (typeof bankPendingCoins === 'function') bankPendingCoins();
     playSound('levelComplete');
     b.coins.forEach(c => scene.tweens.add({ targets: c.img, alpha: 0, duration: 300 }));
-    b.clock.setVisible(false);
 
     // Results card (menu kit). No Esc action; Continue (click, tap, or
     // Space / Enter on the focused button) appears when the count finishes.

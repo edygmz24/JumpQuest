@@ -108,49 +108,14 @@ function showMoveIntro(scene) {
 }
 
 // A short reminder of the buttons at the start of the first levels. It lists
-// only moves the player has, and fades after a few seconds or on first input.
+// only moves the player has; each one leaves once it has been used (hud.js).
 function showControlsReminder(scene) {
     if (!movesStoryMode() || currentLevelIndex > 2) return;
     if (navigator.maxTouchPoints > 0) return;   // touch buttons label themselves
-    const chips = [['← →', 'MOVE'], ['SPACE', 'JUMP']];
-    if (isMoveUnlocked('dash')) chips.push(['SHIFT', 'DASH']);
-    if (isMoveUnlocked('pound')) chips.push(['↓ in air', 'POUND']);
-    // Styled like the menu kit's hint bar: a light key cap and a label on a
-    // dark rounded strip.
-    const T = UI.theme, C = T.color;
-    const textStyle = (size, color) => ({
-        fontFamily: T.font, fontSize: size + 'px', fontStyle: 'bold', color: color, resolution: T.textResolution
-    });
-    const h = 30, padX = 8, inner = 7;
-    const boxes = chips.map(([keyText, labelText]) => {
-        const kt = scene.add.text(0, -1, keyText, textStyle(T.size.keyChip, T.text.dark)).setOrigin(0.5);
-        const lt = scene.add.text(0, 0, labelText, textStyle(T.size.small, T.text.light)).setOrigin(0, 0.5);
-        const kw = Math.max(26, kt.width + 14);
-        const w = padX + kw + inner + lt.width + padX + 2;
-        const g = scene.add.graphics();
-        g.fillStyle(C.ink, 0.72); g.fillRoundedRect(-w / 2, -h / 2, w, h, T.radius.keyChip + 4);
-        const kx = -w / 2 + padX + kw / 2;
-        g.fillStyle(C.keyCapEdge, 1); g.fillRoundedRect(kx - kw / 2, -10, kw, 22, T.radius.keyChip);
-        g.fillStyle(C.keyCap, 1); g.fillRoundedRect(kx - kw / 2, -11, kw, 20, T.radius.keyChip);
-        kt.x = kx;
-        lt.x = kx + kw / 2 + inner;
-        const c = scene.add.container(0, 0, [g, kt, lt]);
-        c.chipW = w;
-        return c;
-    });
-    const gap = 10;
-    const total = boxes.reduce((w, b) => w + b.chipW, 0) + gap * (boxes.length - 1);
-    let x = (VIEW_W - total) / 2;
-    boxes.forEach(b => {
-        b.setPosition(x + b.chipW / 2, VIEW_H - 14 - h / 2);
-        b.setScrollFactor(0).setDepth(100);
-        b.list.forEach(o => o.setScrollFactor(0));
-        b.wideUI = true;
-        x += b.chipW + gap;
-        if (typeof gameplayHudObjects !== 'undefined') gameplayHudObjects.push(b);
-    });
-    scene.tweens.add({
-        targets: boxes, alpha: 0, duration: 600, delay: 5000,
-        onComplete: () => boxes.forEach(b => b.destroy())
-    });
+    const moving = () => Math.abs(player.body.velocity.x) > 60;
+    const jumping = () => jumpHeld && player.body.velocity.y < -150;
+    const chips = [{ key: '← →', label: 'MOVE', used: moving }, { key: 'SPACE', label: 'JUMP', used: jumping }];
+    if (isMoveUnlocked('dash')) chips.push({ key: 'SHIFT', label: 'DASH', used: () => isDashing });
+    if (isMoveUnlocked('pound')) chips.push({ key: '↓ in air', label: 'POUND', used: () => isPounding });
+    Hud.hints(chips);
 }

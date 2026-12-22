@@ -46,7 +46,6 @@ let iaSwitches = [];
 let iaSwitchGroup = null;
 let iaSwitchBlocks = [];
 let iaSwitchTimer = 0;
-let iaSwitchBar = null;
 let iaCannons = [];
 let iaInCannon = null;
 let iaCannonCooldown = 0;
@@ -73,7 +72,6 @@ function resetInteractState() {
     iaSwitchGroup = null;
     iaSwitchBlocks = [];
     iaSwitchTimer = 0;
-    iaSwitchBar = null;
     iaCannons = [];
     iaInCannon = null;
     iaCannonCooldown = 0;
@@ -574,7 +572,7 @@ function shellFromEnemy(scene, enemy) {
     }
 
     score += 100;
-    scoreText.setText(formatScoreHUD(score, highScores['level' + currentLevelIndex] || 0));
+    Hud.setScore(score);
     showScorePopup(scene, ex, ey - 20, '+100', '#8be04e');
     spawnParticles(scene, ex, ey, 0x39b54a, 6, 40);
     shakeCamera(scene, 15, 80);
@@ -774,11 +772,6 @@ function iaUpdateSwitches(scene, dt) {
         playSound('checkpoint');
         shakeCamera(scene, 12, 80);
         spawnParticles(scene, sw.x, sw.y, 0x9fd4ff, 10, 60);
-        if (!iaSwitchBar) {
-            iaSwitchBar = wideUI(scene.add.rectangle(VIEW_W / 2, 36, 160, 6, 0x4b9cf0));
-            iaSwitchBar.setScrollFactor(0).setDepth(100).setStrokeStyle(1, 0x0a1220);
-        }
-        iaSwitchBar.setVisible(true);
     });
 
     if (iaSwitchTimer <= 0) return;
@@ -786,7 +779,7 @@ function iaUpdateSwitches(scene, dt) {
     iaSwitchTimer -= dt;
     if (Math.floor(before / 1000) !== Math.floor(iaSwitchTimer / 1000)) playSound('wallSlide');
     const ending = iaSwitchTimer < 2000;
-    iaSwitchBar.setScale(Math.max(0, iaSwitchTimer / SWITCH_TIME), 1);
+    Hud.setSwitch(Math.max(0, iaSwitchTimer / SWITCH_TIME));
 
     iaSwitchBlocks.forEach(blk => {
         if (iaSwitchTimer > 0) {
@@ -810,7 +803,6 @@ function iaUpdateSwitches(scene, dt) {
     if (iaSwitchTimer <= 0) {
         iaSwitchTimer = 0;
         iaSwitches.forEach(o => o.img.setTexture('ia_switch'));
-        iaSwitchBar.setVisible(false);
     }
 }
 

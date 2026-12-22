@@ -140,14 +140,12 @@ function levelBounds(lvl) {
 // ========================
 
 let campGems = [];
-let campGemHud = [];
 let campGemsRun = [false, false, false];   // picked up this attempt
 let campSecret = null;
 let secretExitTaken = false;
 
 function resetCampaignLevelState() {
     campGems = [];
-    campGemHud = [];
     campGemsRun = [false, false, false];
     campSecret = null;
     secretExitTaken = false;
@@ -187,6 +185,11 @@ function campaignTextures(scene) {
         g.addColorStop(0, 'rgba(8,10,20,0.55)'); g.addColorStop(0.5, 'rgba(8,10,20,0.92)'); g.addColorStop(1, 'rgba(4,5,10,1)');
         ctx.fillStyle = g; ctx.fillRect(0, 0, 32, 48);
     });
+    hdTexture(scene, 'camp_pit_sky', 32, 60, ctx => {
+        const g = ctx.createLinearGradient(0, 0, 0, 60);
+        g.addColorStop(0, 'rgba(90,150,220,0)'); g.addColorStop(0.4, 'rgba(62,122,204,0.85)'); g.addColorStop(1, '#123a7c');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 32, 60);
+    });
 }
 
 function buildCampaignLevel(scene) {
@@ -196,6 +199,11 @@ function buildCampaignLevel(scene) {
 
     // Pits: darkness below the lip, so the gap reads as a drop
     (lvl.pits || []).forEach(p => {
+        // Above the clouds a pit is open sky, deepening, not a dark hole
+        if (typeof hdLookActive !== 'undefined' && hdLookActive && hdBiome && hdBiome.ground.style === 'cloud') {
+            scene.add.image(p.x, 540, 'camp_pit_sky').setOrigin(0.5, 0).setDisplaySize(p.width, 60).setDepth(-3);
+            return;
+        }
         scene.add.image(p.x, 556, 'camp_pit').setOrigin(0.5, 0).setDisplaySize(p.width, 48).setDepth(-3);
     });
 
@@ -206,19 +214,16 @@ function buildCampaignLevel(scene) {
         if (saved[i]) img.setAlpha(0.45);
         campGems.push({ x: g.x, y: g.y, img: img, slot: i, taken: false });
     });
-    if (lvl.gems && lvl.gems.length && campaignStoryMode()) {
-        for (let i = 0; i < 3; i++) {
-            const h = wideUI(scene.add.image(VIEW_W / 2 - 22 + i * 22, 44, saved[i] ? 'camp_gem' : 'camp_gem_empty'));
-            h.setScrollFactor(0).setDepth(100).setScale(0.7);
-            campGemHud.push(h);
-            if (typeof gameplayHudObjects !== 'undefined') gameplayHudObjects.push(h);
-        }
-    }
-
     if (lvl.secretExit) {
         const img = scene.add.image(lvl.secretExit.x, lvl.secretExit.y, 'camp_secret_flag').setOrigin(0.25, 1).setDepth(1);
         campSecret = { x: lvl.secretExit.x, y: lvl.secretExit.y, img: img };
     }
+}
+
+// Which gems to show as found in the HUD; null when gems do not count here
+function campaignHudGems() {
+    const has = currentLevel.gems && currentLevel.gems.length;
+    return has && campaignStoryMode() ? getLevelGems(currentLevelIndex) : null;
 }
 
 function updateCampaignLevel(scene) {
@@ -233,14 +238,11 @@ function updateCampaignLevel(scene) {
             campGemsRun[g.slot] = true;
             g.img.destroy();
             score += GEM_SCORE;
-            scoreText.setText(formatScoreHUD(score, highScores['level' + currentLevelIndex] || 0));
+            Hud.setScore(score);
             spawnParticles(scene, g.x, g.y, 0xff4fb8, 16, 80);
             showScorePopup(scene, g.x, g.y - 24, 'GEM!', '#ff8fd6');
             playSound('powerup');
-            if (campGemHud[g.slot]) {
-                campGemHud[g.slot].setTexture('camp_gem');
-                scene.tweens.add({ targets: campGemHud[g.slot], scale: 1.3, duration: 140, yoyo: true });
-            }
+            Hud.gem(g.slot, g.x, g.y);
             if (typeof flowAddSecret === 'function') flowAddSecret();
         }
     });

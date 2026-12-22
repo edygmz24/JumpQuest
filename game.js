@@ -34,7 +34,6 @@ let player;
 let playerRect;
 let playerHatObjects = [];    // equipped cosmetic hat, drawn by cosmetics.js
 let ghostHatObjects = [];     // same hat worn by the ghost replay
-let walletText;               // HUD coin wallet counter
 let platforms;
 let cursors;
 
@@ -55,14 +54,12 @@ let endText;
 let obstacles;
 let currentLevelIndex = 0;
 let currentLevel;
-let pauseButton;
 let pauseOverlay;
 
 // Collectibles & Scoring
 let coins;
 let coinRects = [];
 let score = 0;
-let scoreText;
 let highScores = JSON.parse(localStorage.getItem('jqHighScores') || localStorage.getItem('marioHighScores')) || {};
 
 // Checkpoints
@@ -72,14 +69,10 @@ let lastCheckpoint = null;
 
 // Timer & Best Times
 let levelTimer = 0;
-let timerText;
 let bestTimes = JSON.parse(localStorage.getItem('jqBestTimes') || localStorage.getItem('marioBestTimes')) || {};
 
 // Lives System
 let lives = 3;
-let livesText;
-let levelNameText;             // HUD title; endless mode rewrites it per world
-let gameplayHudObjects = [];
 let controlsPopupScreen = null;   // kit popup; stale after a restart (UI.reset closes it)
 
 // True while a kit screen reference still points at a screen on display
@@ -157,24 +150,8 @@ function toggleControlsPopup(scene) {
 }
 
 function setGameplayHUDVisible(visible) {
-    gameplayHudObjects.forEach(obj => {
-        if (obj && obj.setVisible) obj.setVisible(visible);
-    });
+    Hud.setVisible(visible);
     if (!visible) closeControlsPopup();
-    if (typeof setFlowHUDVisible === 'function') setFlowHUDVisible(visible);
-}
-
-// Compact HUD formatters keep all game modes speaking the same visual language.
-function formatScoreHUD(value, best) {
-    return `★ ${value}`;
-}
-
-function formatTimeHUD(value, best) {
-    return formatTime(value);
-}
-
-function formatLivesHUD(value) {
-    return '♥'.repeat(Math.max(0, value)) || '—';
 }
 
 // Moving Platforms
@@ -204,6 +181,7 @@ const JUMP_BUFFER_TIME = 100; // ms
 // Player state
 let coyoteTimer = 0;
 let jumpBufferTimer = 0;
+let heldJumpTap = false;       // jump tapped during a hit-stop, spent when play resumes
 let wasOnGround = false;
 let jumpHeld = false;
 let wasJumpPressed = false;
@@ -267,9 +245,6 @@ let bossArenaWallRect = null;
 let bossDashing = false;
 let bossDashTimer = 0;
 let bossProjectiles = [];
-let bossHPBar = null;
-let bossHPBarBg = null;
-let bossHPText = null;
 let bossFlagHidden = false;
 let bossSafeUntil = 0;          // scene time; boss attacks skip the player until then (after a respawn)
 let bossTipToast = null;        // the one boss tip on screen
@@ -348,9 +323,6 @@ let comboCount = 0;
 let comboTimer = 0;
 let comboMultiplier = 1;
 let maxCombo = 0;
-let comboText;
-let comboTimerBar;
-let comboTimerBarBg;
 const COMBO_COIN_WINDOW = 2000;   // ms to chain coins
 const COMBO_STOMP_WINDOW = 3000;  // ms to chain stomps (more generous)
 
@@ -358,10 +330,6 @@ const COMBO_STOMP_WINDOW = 3000;  // ms to chain stomps (more generous)
 let deathCount = 0;
 let bestDeaths = JSON.parse(localStorage.getItem('jqBestDeaths')) || {};
 
-// Dash HUD
-let dashCooldownBar;
-let dashCooldownBarBg;
-let dashReadyPulse = 0;
 let dashBufferTimer = 0;
 
 // Accessibility
@@ -404,6 +372,7 @@ let isTestMode = false;
 
 function preload() {
     // All art is generated procedurally in generateGameTextures()
+    setupHires();
 }
 
 // ========================
@@ -757,6 +726,7 @@ function create() {
     }
 
     // Reset game state
+    restartPending = false;
     gameOver = false;
     levelComplete = false;
     enemyRects = [];
@@ -769,6 +739,7 @@ function create() {
     movingPlatforms = [];
     coyoteTimer = 0;
     jumpBufferTimer = 0;
+    heldJumpTap = false;
     wasOnGround = false;
     jumpHeld = false;
     wasJumpPressed = false;
@@ -822,7 +793,6 @@ function create() {
     comboMultiplier = 1;
     maxCombo = 0;
     deathCount = 0;
-    dashReadyPulse = 0;
     dashBufferTimer = 0;
     bossActive = false;
     bossPhase = 0;
@@ -842,9 +812,6 @@ function create() {
     bossDashing = false;
     bossDashTimer = 0;
     bossProjectiles = [];
-    bossHPBar = null;
-    bossHPBarBg = null;
-    bossHPText = null;
     bossFlagHidden = false;
     bossSafeUntil = 0;
     bossTipToast = null;
@@ -888,6 +855,10 @@ function create() {
         ensureShadowTexture(this);
     }
 
+    Cinema.attach(this);
+    Juice.attach(this);
+    Hud.create(this);
+
     // Load the current level
     loadLevel.call(this, currentLevelIndex);
 
@@ -906,8 +877,9 @@ function create() {
         if (typeof showDailyModifierHUD === 'function') showDailyModifierHUD(this);
     }
 
-    // Camera fade in for smooth transitions
-    this.cameras.main.fadeIn(300, 0, 0, 0);
+    // Open on the hero (or the middle of a menu)
+    const irisHome = irisPoint(this);
+    Cinema.iris(this, 'open', irisHome.x, irisHome.y);
 
     // Endless mode: skip menu/story, hide base level flag and enemies
     if (typeof endlessMode !== 'undefined' && endlessMode) {
@@ -1048,13 +1020,8 @@ function buildClassicBackdrop(theme, skyColor, groundColor, bgColor1, bgColor2) 
         buildWeather(this, theme.weather || null);
     }
 
-    // Camera vignette. WebGL only — Phaser.AUTO can fall back to Canvas, where
-    // postFX is undefined, so every effect call stays guarded.
-    const mainCam = this.cameras.main;
-    if (mainCam.postFX && typeof lowFxMode !== 'undefined' && !lowFxMode) {
-        mainCam.postFX.clear();
-        mainCam.postFX.addVignette(0.5, 0.5, 0.9, 0.32);
-    }
+    // Lighting, bloom and colour grade (cinema.js)
+    Cinema.setWorld(hdBiomeFor(currentLevel));
 
     // Ambient floating particles (fireflies at night, dust motes by day)
     const ambColor = isNight ? 0xffe28a : 0xffffff;
@@ -1537,65 +1504,11 @@ function loadLevel(levelIndex) {
     cursors = this.input.keyboard.createCursorKeys();
     dashKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
 
-    // Slim HUD: a single row of readouts drawn straight over the world, laid
-    // out for the full widescreen width. Records live on the level select
-    // and results screens, not here.
-    gameplayHudObjects = [];
-    const hudText = (x, y, text, size, color) => {
-        const t = this.add.text(x, y, text, {
-            fontSize: size + 'px', fill: color, fontStyle: 'bold',
-            stroke: '#0a1220', strokeThickness: 4
-        });
-        t.setScrollFactor(0).setDepth(100);
-        gameplayHudObjects.push(wideUI(t));
-        return t;
-    };
-
-    livesText = hudText(16, 8, formatLivesHUD(lives), 22, '#ff5b6e');
-
-    if (typeof getDisplayCoins === 'function') {
-        walletText = hudText(132, 12, `● ${getDisplayCoins()}`, 16, '#ffcc33');
-    }
-
-    const highScore = highScores['level' + currentLevelIndex] || 0;
-    scoreText = hudText(222, 12, formatScoreHUD(score, highScore), 16, '#ffe9a8');
-
-    const shortLevelName = currentLevel.name.replace(/^Level\s+\d+\s*[-–]\s*/i, '');
-    const hudLabel = (typeof campaignStoryMode === 'function' && campaignStoryMode() && !isTestMode)
-        ? levelLabel(currentLevelIndex) : String(currentLevelIndex + 1);
-    const levelName = hudText(VIEW_W / 2, 12, `${hudLabel} · ${shortLevelName.toUpperCase()}`, 13, '#ffffff');
-    levelName.setOrigin(0.5, 0).setAlpha(0.8);
-    levelNameText = levelName;
-
-    const bestTime = bestTimes['level' + currentLevelIndex];
-    timerText = hudText(VIEW_W - 96, 12, formatTimeHUD(0, bestTime), 16, '#bfefff');
-    timerText.setOrigin(1, 0);
-
-    // Combo display (under the timer)
-    comboText = hudText(VIEW_W - 16, 48, '', 20, '#ff0');
-    comboText.setOrigin(1, 0);
-    comboText.setStyle({ strokeThickness: 3, stroke: '#000' });
-
-    comboTimerBarBg = wideUI(this.add.rectangle(VIEW_W - 46, 74, 60, 6, 0x333333));
-    comboTimerBarBg.setOrigin(0.5, 0).setScrollFactor(0).setDepth(100).setAlpha(0);
-    comboTimerBar = wideUI(this.add.rectangle(VIEW_W - 46, 74, 60, 6, 0xffdd00));
-    comboTimerBar.setOrigin(0.5, 0).setScrollFactor(0).setDepth(100).setAlpha(0);
-    gameplayHudObjects.push(comboTimerBarBg, comboTimerBar);
-
-    // Dash and flow meters sit under the hearts, and only once the player
-    // has been taught the move they belong to (see moves.js).
+    // Dash and flow gauges only show once the player has been taught the move
+    // they belong to (see moves.js).
     const dashKnown = typeof isMoveUnlocked !== 'function' || isMoveUnlocked('dash');
     const flowKnown = typeof isMoveUnlocked !== 'function' || isMoveUnlocked('flow');
-    dashCooldownBarBg = wideUI(this.add.rectangle(18, 44, 64, 6, 0x0a1220, 0.75));
-    dashCooldownBarBg.setOrigin(0, 0.5).setStrokeStyle(1, 0x0a1220).setScrollFactor(0).setDepth(100);
-    dashCooldownBar = wideUI(this.add.rectangle(18, 44, 64, 6, 0x00ccff));
-    dashCooldownBar.setOrigin(0, 0.5).setScrollFactor(0).setDepth(100);
-    if (dashKnown) gameplayHudObjects.push(dashCooldownBarBg, dashCooldownBar);
-    else { dashCooldownBarBg.setVisible(false); dashCooldownBar.setVisible(false); }
-
-    if (typeof createFlowHUD === 'function') {
-        createFlowHUD(this, 94, 44, flowKnown);
-    }
+    buildLevelHud(dashKnown, flowKnown);
 
     // Touch: the dash button only appears once dash has been taught
     const dashBtn = document.getElementById('btn-dash');
@@ -1603,33 +1516,6 @@ function loadLevel(levelIndex) {
 
     // Controls reminder: only the moves this player has, and it fades away
     if (typeof showControlsReminder === 'function') showControlsReminder(this);
-
-    const hudButton = (x, label) => {
-        const b = this.add.text(x, 10, label, {
-            fontSize: '14px', fill: '#fff', fontStyle: 'bold', fontFamily: 'monospace',
-            backgroundColor: 'rgba(10,18,32,0.6)', padding: { x: 8, y: 5 }
-        });
-        b.setOrigin(1, 0).setScrollFactor(0).setDepth(2100).setAlpha(0.8);
-        b.setInteractive({ useHandCursor: true });
-        b.on('pointerover', () => b.setAlpha(1));
-        b.on('pointerout', () => b.setAlpha(0.8));
-        gameplayHudObjects.push(wideUI(b));
-        return b;
-    };
-
-    // Sound toggle
-    const muteLabel = () => (typeof audioMuted !== 'undefined' && audioMuted) ? '×' : '♫';
-    const muteBtn = hudButton(VIEW_W - 52, muteLabel());
-    muteBtn.on('pointerup', () => {
-        if (typeof toggleMute === 'function') toggleMute();
-        muteBtn.setText(muteLabel());
-    });
-
-    // Pause button
-    pauseButton = hudButton(VIEW_W - 14, 'II');
-    pauseButton.on('pointerup', () => {
-        togglePause.call(this);
-    });
 
     // ESC key to pause
     this.input.keyboard.on('keydown-ESC', () => {
@@ -1653,6 +1539,35 @@ function loadLevel(levelIndex) {
     });
 }
 
+// Tells the HUD (hud.js) what this level needs. Modes adjust it afterwards.
+function buildLevelHud(dashKnown, flowKnown) {
+    const endless = typeof endlessMode !== 'undefined' && endlessMode;
+    const daily = typeof dailyChallengeMode !== 'undefined' && dailyChallengeMode;
+    const name = currentLevel.name.replace(/^Level\s+\d+\s*[-–]\s*/i, '').toUpperCase();
+    const world = WORLDS[levelWorld(currentLevelIndex)] || WORLDS[0];
+    const label = isTestMode ? 'TEST' : levelLabel(currentLevelIndex);
+    const worldName = world.name.toUpperCase();
+    Hud.setLives(lives);
+    Hud.setCoins(getDisplayCoins());
+    Hud.setScore(score);
+    Hud.level({
+        label, name, color: world.color, dash: dashKnown, flow: flowKnown,
+        track: !endless && !bonusRound,
+        gems: campaignHudGems(),
+        startX: currentLevel.playerStart.x, goalX: currentLevel.flagPosition.x,
+        checkpoints: checkpointRects.map(c => c.body.x),
+        card: endless || bonusRound ? null : {
+            key: (daily ? 'daily' : 'level') + currentLevelIndex,
+            caption: daily ? 'DAILY CHALLENGE' : (isTestMode ? 'TEST LEVEL'
+                : `WORLD ${label}` + (worldName === name ? '' : `  ·  ${worldName}`)),
+            name, color: world.color
+        }
+    });
+    // Something to race: the record, or the target time until there is one
+    const best = bestTimes['level' + currentLevelIndex];
+    if (!bonusRound) Hud.setGoalTime(best ? 'BEST' : 'GOAL', best || currentLevel.targetTime || 0);
+}
+
 function update() {
     if (typeof updatePerformanceMonitor === 'function') {
         updatePerformanceMonitor(this, this.game.loop.delta);
@@ -1662,14 +1577,19 @@ function update() {
         (typeof UI !== 'undefined' && UI.isOpen())) {
         return;
     }
+    if (Cinema.holding) {
+        const down = cursors.up.isDown || cursors.space.isDown || touchJump;
+        if (down && !wasJumpPressed) heldJumpTap = true;
+        wasJumpPressed = down;
+        return;
+    }
 
     // Update difficulty modifiers
     if (typeof updateModifiers === 'function') updateModifiers(this, this.game.loop.delta);
 
     // Update timer
     levelTimer += this.game.loop.delta;
-    const bestTime = bestTimes['level' + currentLevelIndex];
-    timerText.setText(formatTimeHUD(levelTimer, bestTime));
+    Hud.setTimer(levelTimer);
     if (typeof updateSpeedrunHUD === 'function') updateSpeedrunHUD(levelTimer);
 
     // --- Combo Timer ---
@@ -1681,40 +1601,8 @@ function update() {
             comboTimer = 0;
         }
     }
-    // Combo HUD update
-    if (comboCount >= 2) {
-        comboText.setText(`${comboCount}x COMBO!`);
-        comboText.setAlpha(1);
-        comboTimerBar.setAlpha(1);
-        comboTimerBarBg.setAlpha(0.5);
-        const pct = Math.max(0, comboTimer / COMBO_COIN_WINDOW);
-        comboTimerBar.setScale(pct, 1);
-        // Color escalation
-        if (comboMultiplier >= 3) {
-            comboText.setStyle({ fontSize: '24px', fill: '#ff2222', fontStyle: 'bold', stroke: '#000', strokeThickness: 3 });
-        } else if (comboMultiplier >= 2) {
-            comboText.setStyle({ fontSize: '22px', fill: '#ff8800', fontStyle: 'bold', stroke: '#000', strokeThickness: 3 });
-        } else if (comboMultiplier >= 1.5) {
-            comboText.setStyle({ fontSize: '20px', fill: '#ffdd00', fontStyle: 'bold', stroke: '#000', strokeThickness: 3 });
-        }
-    } else {
-        comboText.setAlpha(0);
-        comboTimerBar.setAlpha(0);
-        comboTimerBarBg.setAlpha(0);
-    }
-
-    // --- Dash Cooldown Bar ---
-    const dashPct = Phaser.Math.Clamp(1 - dashCooldown / DASH_COOLDOWN, 0, 1);
-    dashCooldownBar.setScale(dashPct, 1);
-    if (dashPct >= 1) {
-        dashReadyPulse += this.game.loop.delta * 0.004;
-        dashCooldownBar.setAlpha(0.7 + Math.sin(dashReadyPulse) * 0.3);
-    } else {
-        dashReadyPulse = 0;
-        dashCooldownBar.setAlpha(1);
-        dashCooldownBar.setFillStyle(0x666666);
-    }
-    if (dashPct >= 1) dashCooldownBar.setFillStyle(0x00ccff);
+    Hud.setCombo(comboCount, comboMultiplier, comboTimer);
+    Hud.setDash(Phaser.Math.Clamp(1 - dashCooldown / DASH_COOLDOWN, 0, 1));
 
     // Update player rectangle position to follow physics sprite
     playerRect.setPosition(player.x, player.y);
@@ -1766,7 +1654,8 @@ function update() {
     const deltaS = this.game.loop.delta / 1000;
     const onGround = player.body.touching.down || player.body.blocked.down;
     const jumpPressed = cursors.up.isDown || cursors.space.isDown || touchJump;
-    const jumpJustPressed = jumpPressed && !wasJumpPressed;
+    const jumpJustPressed = (jumpPressed && !wasJumpPressed) || heldJumpTap;
+    heldJumpTap = false;
     const downPressed = cursors.down.isDown || touchDown;
     const downJustPressed = downPressed && !wasDownPressed;
 
@@ -1778,7 +1667,7 @@ function update() {
     }
 
     // --- Jump Buffering ---
-    if (jumpPressed && !wasJumpPressed) {
+    if (jumpJustPressed) {
         jumpBufferTimer = JUMP_BUFFER_TIME;
     } else {
         jumpBufferTimer -= this.game.loop.delta;
@@ -1837,14 +1726,8 @@ function update() {
             playSound('dash');
             if (typeof incrementStat === 'function') incrementStat('totalDashes', 1);
 
-            // Brief lens warp on the dash — sells the speed without a shader
-            const cam = this.cameras.main;
-            if (cam.postFX && typeof lowFxMode !== 'undefined' && !lowFxMode) {
-                const barrel = cam.postFX.addBarrel(1.06);
-                this.time.delayedCall(110, () => {
-                    if (cam.postFX) cam.postFX.remove(barrel);
-                });
-            }
+            Cinema.punch(0.9);
+            Cinema.kick(0.035, 260);
         }
     }
 
@@ -2029,10 +1912,6 @@ function update() {
         playerRect.rotation = dashDirection * 0.2;
     } else if (onGround && Math.abs(player.body.velocity.x) > 30) {
         playerRect.rotation = Math.sin(this.time.now * 0.025) * 0.07;
-        // Occasional running dust kicked up behind the player
-        if (Math.random() < 0.1) {
-            spawnParticles(this, player.x - lastFacingDir * 12, player.y + 14, 0xbbbbbb, 1, 12);
-        }
     } else {
         playerRect.rotation = 0;
     }
@@ -2074,9 +1953,9 @@ function update() {
         });
 
         // Landing dust particles
+        // (landing dust comes from juice.js)
         const fallSpeed = Math.abs(vy);
         if (fallSpeed > 200) {
-            spawnParticles(this, player.x, player.y + 16, 0x999999, 4, 30);
             if (fallSpeed > 400) {
                 shakeCamera(this, 15, 80);
             }
@@ -2316,8 +2195,7 @@ function update() {
                 showScorePopup(this, player.x, player.y - 30, 'CLOSE!', '#ffffff');
                 if (typeof flowAddNearMiss === 'function') flowAddNearMiss();
                 // Brief white flash
-                const flash = this.add.rectangle(400, 300, 800, 600, 0xffffff, 0.2).setScrollFactor(0).setDepth(998);
-                this.tweens.add({ targets: flash, alpha: 0, duration: 100, onComplete: () => flash.destroy() });
+                Cinema.flash(0xffffff, 0.2, 140);
                 this._closeCallCooldown = true;
                 this.time.delayedCall(1000, () => { this._closeCallCooldown = false; });
             }
@@ -2477,7 +2355,8 @@ function update() {
                 yoyo: true,
                 ease: 'Power2'
             });
-            spawnParticles(this, cpData.body.x, cpData.body.y - 25, 0x00ff00, 10, 60);
+            Juice.checkpoint(cpData.body.x, cpData.body.y - 10);
+            Hud.checkpoint(checkpointIndex);
             playSound('checkpoint');
             if (typeof recordSpeedrunCheckpoint === 'function') {
                 recordSpeedrunCheckpoint(this, checkpointIndex, levelTimer);
@@ -2673,21 +2552,19 @@ function collectCoin(player, coin) {
     const points = Math.floor(basePoints * comboMultiplier);
     score += points;
     coinsCollected++;
-    const highScore = highScores['level' + currentLevelIndex] || 0;
-    scoreText.setText(formatScoreHUD(score, highScore));
+    Hud.setScore(score);
 
     // Bank toward the persistent wallet (spendable currency, separate from
     // score). Flow tier multiplies the payout, so running fast pays better.
     if (typeof earnCoins === 'function') {
         const flowMult = typeof getFlowMultiplier === 'function' ? getFlowMultiplier() : 1;
         earnCoins(1 * flowMult);
-        if (walletText) walletText.setText(`● ${getDisplayCoins()}`);
+        Hud.setCoins(getDisplayCoins(), cx, cy);
     }
     if (typeof flowAddCoin === 'function') flowAddCoin();
 
-    // Visual juice: gold particle burst + score popup + sound
-    const particleCount = comboMultiplier >= 2 ? 10 : 6;
-    spawnParticles(this, cx, cy, 0xffd700, particleCount, 40);
+    // Visual juice: gold burst + score popup + sound
+    Juice.coin(cx, cy, comboCount);
     const popupText = comboMultiplier > 1 ? `+${points} x${comboMultiplier}` : `+${points}`;
     const popupColor = comboMultiplier >= 2.5 ? '#ff4444' : comboMultiplier >= 2 ? '#ff8800' : comboMultiplier >= 1.5 ? '#ffdd00' : '#ffd700';
     showScorePopup(this, cx, cy - 10, popupText, popupColor);
@@ -2696,7 +2573,7 @@ function collectCoin(player, coin) {
     // All coins collected: big bonus celebration
     if (totalLevelCoins > 0 && coinsCollected === totalLevelCoins) {
         score += 500;
-        scoreText.setText(formatScoreHUD(score, highScore));
+        Hud.setScore(score);
         showScorePopup(this, player.x, player.y - 50, 'ALL COINS! +500', '#ffd700');
         spawnParticles(this, player.x, player.y, 0xffd700, 16, 70);
         spawnParticles(this, player.x, player.y - 20, 0xffffff, 8, 50);
@@ -2773,17 +2650,8 @@ function groundPoundImpact() {
     const py = player.y + 16;
 
     shakeCamera(this, 28, 140);
-    spawnParticles(this, px, py, 0xffffff, 14, 90);
-    spawnParticles(this, px, py, 0xaaddff, 8, 55);
+    Juice.pound(px, py);
     playSound('stomp');
-
-    const ring = this.add.circle(px, py, POUND_RADIUS);
-    ring.setStrokeStyle(3, 0x99ddff, 0.9).setDepth(9).setScale(0.2);
-    this.tweens.add({
-        targets: ring, scale: 1, alpha: 0,
-        duration: 260, ease: 'Quad.easeOut',
-        onComplete: () => ring.destroy()
-    });
 
     // Flyers stay immune, matching the normal stomp rules
     enemies.children.entries.slice().forEach(enemy => {
@@ -2835,7 +2703,7 @@ function hitSpring(playerObj, spring) {
         });
     }
 
-    spawnParticles(this, spring.x, spring.y - 10, 0xffdd66, wasPounding ? 12 : 7, wasPounding ? 70 : 45);
+    Juice.spring(spring.x, spring.y - 10, wasPounding);
     playSound('jump');
     if (wasPounding) shakeCamera(this, 18, 90);
 }
@@ -2900,13 +2768,11 @@ function stompEnemy(enemy) {
     const basePoints = (enemy.enemyType === 'shield') ? 400 : 200;
     const points = Math.floor(basePoints * comboMultiplier);
     score += points;
-    const highScore = highScores['level' + currentLevelIndex] || 0;
-    scoreText.setText(formatScoreHUD(score, highScore));
+    Hud.setScore(score);
 
     // Visual juice
     const color = ENEMY_TYPES[enemy.enemyType]?.color || 0xff0000;
-    const particleCount = comboMultiplier >= 2 ? 12 : 8;
-    spawnParticles(this, ex, ey, color, particleCount, 50);
+    Juice.stomp(ex, ey, color);
     shakeCamera(this, 25, 100);
     const popupText = comboMultiplier > 1 ? `+${points} x${comboMultiplier}` : `+${points}`;
     showScorePopup(this, ex, ey - 20, popupText, '#ff4444');
@@ -2954,12 +2820,12 @@ function hitEnemy() {
 
     // Screen shake on hit + sound
     shakeCamera(this, 40, 150);
-    spawnParticles(this, player.x, player.y, 0xff0000, 6, 40);
+    Juice.hurt(player.x, player.y);
 
     // Decrease lives
     lives--;
     playSound(lives <= 0 ? 'gameOver' : 'death');
-    livesText.setText(formatLivesHUD(lives));
+    Hud.setLives(lives);
 
     if (lives <= 0) {
         if (typeof endlessMode !== 'undefined' && endlessMode &&
@@ -3117,7 +2983,7 @@ function reachEnd() {
         coinBonusLabel = bonuses.map(b => `${b.label} x${b.mult}`).join(', ');
         coinsBanked = bankPendingCoins(mult);
         if (typeof markFirstClearToday === 'function') markFirstClearToday();
-        if (walletText) walletText.setText(`● ${getDisplayCoins()}`);
+        Hud.setCoins(getDisplayCoins());
     }
 
     // Achievement tracking: record level completion
@@ -3400,7 +3266,7 @@ function togglePause() {
     if (isPaused) {
         // Pause the game
         this.physics.pause();
-        pauseButton.setText('RESUME');
+        Hud.setPaused(true);
 
         const scene = this;
         const cx = VIEW_W / 2;
@@ -3479,7 +3345,7 @@ function togglePause() {
     } else {
         // Resume the game
         this.physics.resume();
-        pauseButton.setText('PAUSE');
+        Hud.setPaused(false);
         cleanupPauseMenu();
     }
 }
@@ -3502,7 +3368,7 @@ function closePauseSettings() {
 function showPauseSettings(scene) {
     closePauseSettings();
 
-    const cx = VIEW_W / 2, cy = 318, pw = 440, ph = 420;
+    const cx = VIEW_W / 2, cy = 312, pw = 440, ph = 456;
     const top = cy - ph / 2;
     const s = UI.screen(scene, {
         id: 'pause-settings', depth: 1600, backdrop: 'dim', enter: 'pop',
@@ -3537,12 +3403,17 @@ function showPauseSettings(scene) {
         localStorage.setItem('jqColorblind', colorblindMode);
     }, { width: rowW });
 
-    s.button(cx, top + 306, 'Controls', {
+    // Shake, flashes, zoom and lens effects down to a minimum
+    s.toggle(cx, top + 298, 'Calm screen effects', Cinema.calm, (value) => {
+        Cinema.setCalm(value);
+    }, { width: rowW });
+
+    s.button(cx, top + 356, 'Controls', {
         role: 'neutral', width: rowW,
         onClick: () => toggleControlsPopup(scene)
     });
 
-    s.button(cx, top + 370, 'Back', {
+    s.button(cx, top + 416, 'Back', {
         role: 'neutral', size: 'sm', icon: 'back',
         onClick: () => closePauseSettings()
     });
@@ -3583,7 +3454,7 @@ function collectPowerUp(player, powerUp) {
 
     // Show notification
     showScorePopup(this, px, py - 20, config.name, '#ffffff');
-    spawnParticles(this, px, py, config.color, 10, 60);
+    Juice.pickup(px, py, config.color);
     playSound('powerup');
 
     // Set deactivation timer
@@ -3739,7 +3610,7 @@ function breakBlock(block) {
     block.disableBody(true, true);
 
     // Spawn particles
-    spawnParticles(this, bx, by, 0xc4a060, 8, 50);
+    Juice.smash(bx, by);
     shakeCamera(this, 15, 60);
 
     // Spawn contents
@@ -3815,38 +3686,13 @@ function triggerBoss() {
 
     // Camera effects
     shakeCamera(scene, 50, 400);
-    scene.cameras.main.flash(300, 68, 0, 102);
+    Juice.bossArrives(bossX, bossY);
 
     // Boss entrance sound
     playSound('bossRoar');
 
-    // Boss name card
-    const titleText = scene.add.text(400, 250, bossConfig.name, {
-        fontSize: '48px',
-        fill: '#ff0000',
-        fontStyle: 'bold',
-        stroke: '#000',
-        strokeThickness: 5
-    }).setOrigin(0.5).setDepth(200);
-    titleText.setScrollFactor(0);
-    titleText.setAlpha(0);
-    scene.tweens.add({
-        targets: titleText,
-        alpha: 1,
-        duration: 500,
-        yoyo: true,
-        hold: 1500,
-        onComplete: () => titleText.destroy()
-    });
-
-    // Boss HP bar (fixed to camera)
-    bossHPBarBg = scene.add.rectangle(400, 588, 300, 16, 0x333333);
-    bossHPBarBg.setScrollFactor(0).setDepth(150);
-    bossHPBar = scene.add.rectangle(400, 588, 296, 12, 0x00ff00);
-    bossHPBar.setScrollFactor(0).setDepth(151);
-    bossHPText = scene.add.text(400, 588, bossConfig.name, {
-        fontSize: '10px', fill: '#fff', fontStyle: 'bold'
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(152);
+    // Name card and health bar
+    Hud.boss(bossConfig.name, bossMaxHP, bossConfig.phases);
 
     // Show where to hit it: an arrow bobbing over its head
     bossStompMarker = scene.add.text(bossX, bossY - 58, '▼', {
@@ -3918,7 +3764,7 @@ function damageBoss() {
     player.setVelocityY(-350);
 
     // Visual feedback
-    spawnParticles(scene, bossSprite.x, bossSprite.y, 0xff00ff, 12, 60);
+    Juice.bossHit(bossSprite.x, bossSprite.y, bossHP <= 0);
     shakeCamera(scene, 35, 200);
     showScorePopup(scene, bossSprite.x, bossSprite.y - 40, 'HIT! ' + bossHP + ' HP', '#ff00ff');
     playSound('bossHit');
@@ -3930,14 +3776,7 @@ function damageBoss() {
         if (bossRect) bossRect.setFillStyle(bossPhase === 2 ? 0x660033 : bossConfig.color);
     });
 
-    // Update HP bar
-    if (bossHPBar) {
-        const hpPct = bossHP / bossMaxHP;
-        bossHPBar.setScale(hpPct, 1);
-        if (hpPct <= 0.33) bossHPBar.setFillStyle(0xff0000);
-        else if (hpPct <= 0.66) bossHPBar.setFillStyle(0xff8800);
-        else bossHPBar.setFillStyle(0x00ff00);
-    }
+    Hud.bossHp(bossHP);
 
     // Phase transitions, scaled to the boss's own HP pool. A single-phase
     // boss (a mid-boss) simply never crosses these thresholds.
@@ -3950,14 +3789,7 @@ function damageBoss() {
         bossAttackTimer = 1500;
         shakeCamera(scene, 50, 300);
         spawnParticles(scene, bossSprite.x, bossSprite.y, 0xff8800, 20, 80);
-        const phaseText = scene.add.text(400, 250, 'PHASE 2', {
-            fontSize: '36px', fill: '#ff8800', fontStyle: 'bold',
-            stroke: '#000', strokeThickness: 4
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(200);
-        scene.tweens.add({
-            targets: phaseText, alpha: 0, y: 220,
-            duration: 1500, onComplete: () => phaseText.destroy()
-        });
+        Hud.banner('PHASE 2', '#ff8800');
         if (bossRect) bossRect.setStrokeStyle(3, 0xff8800);
         bossTip(scene, 'IT IS ANGRY NOW', 'It charges and throws fireballs. Jump over them' +
             (bossCanDash() ? ' or dash through them' : '') + ', then land on its head again.');
@@ -3970,14 +3802,7 @@ function damageBoss() {
         bossSprite.startY = 300;
         shakeCamera(scene, 60, 400);
         spawnParticles(scene, bossSprite.x, bossSprite.y, 0xff0000, 25, 100);
-        const phaseText = scene.add.text(400, 250, 'FINAL PHASE', {
-            fontSize: '36px', fill: '#ff0000', fontStyle: 'bold',
-            stroke: '#000', strokeThickness: 4
-        }).setOrigin(0.5).setScrollFactor(0).setDepth(200);
-        scene.tweens.add({
-            targets: phaseText, alpha: 0, y: 220,
-            duration: 1500, onComplete: () => phaseText.destroy()
-        });
+        Hud.banner('FINAL PHASE', '#ff4a4a');
         if (bossRect) {
             bossRect.setStrokeStyle(3, 0xff0000);
             bossRect.setFillStyle(0x660033);
@@ -4223,6 +4048,7 @@ function defeatBoss() {
         }
     });
 
+    Juice.bossFalls(savedBossX, savedBossY);
     playSound('bossDefeat');
 
     scene.time.delayedCall(1500, () => {
@@ -4243,9 +4069,7 @@ function defeatBoss() {
 
         if (bossArenaWall) { bossArenaWall.destroy(); bossArenaWall = null; }
         if (bossArenaWallRect) { bossArenaWallRect.destroy(); bossArenaWallRect = null; }
-        if (bossHPBar) bossHPBar.destroy();
-        if (bossHPBarBg) bossHPBarBg.destroy();
-        if (bossHPText) bossHPText.destroy();
+        Hud.bossGone();
         if (bossStompMarker) { bossStompMarker.destroy(); bossStompMarker = null; }
         if (bossTipToast) { bossTipToast.close(); bossTipToast = null; }
 
@@ -4259,8 +4083,7 @@ function defeatBoss() {
 
         const bossScore = bossConfig ? bossConfig.score : 2000;
         score += bossScore;
-        const highScore = highScores['level' + currentLevelIndex] || 0;
-        scoreText.setText(formatScoreHUD(score, highScore));
+        Hud.setScore(score);
         showScorePopup(scene, savedBossX, savedBossY - 50, '+' + bossScore, '#ff00ff');
 
         // Open the arena so the player can continue past a mid-boss
@@ -4292,65 +4115,19 @@ function defeatBoss() {
 // Visual Juice Functions
 // ========================
 
-const particlePool = [];
-const PARTICLE_POOL_MAX = 200;
-
 function spawnParticles(scene, x, y, color, count, speed) {
-    const particleCount = (typeof lowFxMode !== 'undefined' && lowFxMode)
-        ? Math.min(count, 4)
-        : count;
-    for (let i = 0; i < particleCount; i++) {
-        let particle;
-        if (particlePool.length > 0) {
-            particle = particlePool.pop();
-            particle.setPosition(x, y).setAlpha(1).setScale(1).setVisible(true).setActive(true);
-            particle.setFillStyle(color);
-        } else {
-            const size = 3 + Math.random() * 5;
-            particle = scene.add.rectangle(x, y, size, size, color);
-        }
-        const angle = Math.random() * Math.PI * 2;
-        const vel = speed * (0.5 + Math.random() * 0.5);
-        scene.tweens.add({
-            targets: particle,
-            x: x + Math.cos(angle) * vel,
-            y: y + Math.sin(angle) * vel - 20,
-            alpha: 0,
-            scaleX: 0,
-            scaleY: 0,
-            duration: 300 + Math.random() * 200,
-            ease: 'Power2',
-            onComplete: () => {
-                particle.setVisible(false).setActive(false);
-                if (particlePool.length < PARTICLE_POOL_MAX) {
-                    particlePool.push(particle);
-                } else {
-                    particle.destroy();
-                }
-            }
-        });
-    }
+    Juice.burst(x, y, color, count, speed);
 }
 
 function showScorePopup(scene, x, y, text, color) {
-    const popup = scene.add.text(x, y, text, {
-        fontSize: '16px',
-        fill: color || '#fff',
-        fontStyle: 'bold'
-    });
-    popup.setOrigin(0.5);
-    scene.tweens.add({
-        targets: popup,
-        y: y - 40,
-        alpha: 0,
-        duration: 600,
-        ease: 'Power2',
-        onComplete: () => popup.destroy()
-    });
+    Hud.popup(x, y, text, color);
 }
 
 function shakeCamera(scene, intensity, duration) {
-    scene.cameras.main.shake(duration, intensity / 1000);
+    if (Cinema.gentle) return;
+    const amount = Math.min(24, intensity) / 1000;
+    scene.cameras.main.shake(duration, amount);
+    Cinema.brace(amount * 2.2, duration);
 }
 
 function showCreditsScreen(scene, stats) {
@@ -4442,9 +4219,23 @@ function showCreditsScreen(scene, stats) {
     s.open();
 }
 
+// Where a circle wipe centres: the hero while playing, else mid-screen
+function irisPoint(scene) {
+    const menu = showingMenu || showingLevelSelect ||
+        (typeof showingSpeedrunSelect !== 'undefined' && showingSpeedrunSelect);
+    if (menu || !player) return { x: VIEW_W / 2, y: VIEW_H / 2 };
+    const cam = scene.cameras.main;
+    const x = player.x - cam.scrollX;
+    return { x: Phaser.Math.Clamp(x, 40, VIEW_W - 40), y: Phaser.Math.Clamp(player.y - cam.scrollY, 60, VIEW_H - 60) };
+}
+
+let restartPending = false;
 function restartWithTransition(scene) {
-    scene.cameras.main.fadeOut(300, 0, 0, 0);
-    scene.time.delayedCall(300, () => {
+    if (restartPending) return;
+    restartPending = true;
+    const at = irisPoint(scene);
+    Cinema.iris(scene, 'close', at.x, at.y, () => {
+        restartPending = false;
         scene.scene.restart();
     });
 }

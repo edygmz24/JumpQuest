@@ -2,7 +2,7 @@
 // UI kit: the shared look and behaviour of every menu ("storybook arcade")
 // ========================
 // One global, `UI`. Everything it draws is code-drawn (no image or font
-// files), sits on the main camera in full-width 1066x600 coordinates
+// files), sits on the HUD camera in full-width 1066x600 coordinates
 // (obj.wideUI = true, scrollFactor 0, see view.js) and works on the Canvas
 // renderer too (no postFX / preFX).
 //
@@ -33,7 +33,7 @@
 //   s.label(x, y, text, { style: 'body'|'small'|'caps'|'value'|'mono',
 //                         color: role or css colour, align, size, wrap: px })   -> Phaser Text
 //   s.button(x, y, text, { role: 'go'|'nav'|'mode'|'danger'|'neutral',
-//                          size: 'lg'|'md'|'sm', icon, iconColor, width, enabled,
+//                          size: 'xl'|'lg'|'md'|'sm', icon, iconColor, width, enabled,
 //                          locked (grey with a lock icon), default: true, onClick(button) })
 //        -> a Container with setLabel(t), setRole(r), setEnabled(b), setVisible(b), .record
 //        default: true marks the item focused first (else the first enabled one)
@@ -59,8 +59,12 @@
 //           list.clear(); list.scrollToRow(i)
 //        Mouse wheel, Up / Down keep the focused row in view, scroll bar on the right.
 //   s.hintBar('text' or [['ESC', 'Back'], ...])
-//   s.add(anyPhaserObject, layer)   adopt a custom object (wideUI, scrollFactor 0,
-//                                   destroyed with the screen); returns it. Layer is
+//   s.onUpdate((t, dt) => {})       runs every frame until the screen is destroyed
+//                                   (t = ms the screen has existed, dt in seconds)
+//   s.add(anyPhaserObject, layer, { noAnim: true })
+//                                   adopt a custom object (wideUI, scrollFactor 0,
+//                                   destroyed with the screen); returns it. noAnim keeps
+//                                   it out of the enter / leave animation. Layer is
 //                                   added to the screen depth: 0 backdrop, 1 panels,
 //                                   3 text and icons (default), 4 controls, 5 hint bar, 6 rings
 //   s.focusable(obj, { label, onActivate, onFocus, onBlur, onLeft, onRight, default })
@@ -75,6 +79,8 @@
 //   s.rebuild(fn)   swap content with a cross-fade: objects made inside the
 //                   previous rebuild(fn) fade out, fn() builds the new ones
 //   Elements added after open() animate in by themselves and join focus.
+//   s.opaque = true tells the kit the screen covers the world completely, so the
+//   main camera is not drawn while it is open ('solid' backdrops set it).
 //   s.id, s.focusables (records: { label, enabled, visible, x, y, kind }),
 //   s.focused (the focused record) are readable from tests.
 //
@@ -95,6 +101,8 @@
 //   UI.drawIcon(graphics, name, size, color, x, y) draws one into your own Graphics
 //   UI.later(scene, ms, fn)   run fn after ms (at once when motion is off): timed reveals
 //   UI.burst(scene, x, y, color, count, speed, depth)   confetti at a screen position
+//   UI.quiet()      true when ambient motion should rest (motion off, or Cinema.gentle)
+//   UI.paint(scene, key, w, h, draw(ctx))   cached canvas texture with 0,0 in its centre
 //   UI.isOpen()     true while any modal kit screen is open (or closing)
 //   UI.top()        the top screen or null
 //   UI.reset(scene) called from create(): drops every screen, toast and listener
@@ -103,13 +111,15 @@
 // ---- Notes for converting a screen ---------------------------------------
 //   - game.js already ignores Esc / R and skips update() while UI.isOpen(),
 //     and closing a screen sets wasJumpPressed so a held Space does not jump.
-//   - The legacy 800px menu camera (view.js) draws after the main camera, so
-//     old-style objects always appear ABOVE kit screens whatever their depth.
+//   - The legacy 800px menu camera (view.js) draws before the HUD camera, so
+//     old-style objects always appear BELOW kit screens whatever their depth.
 //     Convert a screen together with the popups it opens. While a modal kit
 //     screen is open the kit turns off input on that camera.
-//   - Camera fade / shake on the main camera also move kit screens.
-//   - Panels and icons are drawn once into cached textures; everything else is
-//     live Graphics, so keep very large screens lean (WebGL redraws them).
+//   - Camera fade / shake / zoom on the main camera do not move kit screens.
+//     The world blurs behind an open modal screen (cinema.js); set
+//     screen.cinemaBlur = false to keep it sharp.
+//   - Panels, buttons, cards and icons are painted once per size and state into
+//     cached textures (UI.paint); only small parts that change are live Graphics.
 
 const UI = (() => {
     const params = new URLSearchParams(window.location.search);
@@ -150,7 +160,7 @@ const UI = (() => {
             ferrule: 0xd7dde8, clockFace: 0xf1f5ff, pin: 0xe04a4a, mapPaper: 0xe9d9a6   // icon details
         },
         text: {
-            light: '#f1f5ff', dim: '#93a4c3', caps: '#a8bde0', dark: '#0a1226', white: '#ffffff', black: '#000000',
+            light: '#f1f5ff', dim: '#aebddb', caps: '#b7caea', dark: '#0a1226', white: '#ffffff', black: '#000000',
             off: '#9aa6bd',
             gold: '#ffc93c', pink: '#ff6fae', cyan: '#5fe0ff',
             go: '#6fe075', nav: '#7cb4ff', mode: '#ffbf5a', danger: '#ff7a7a', neutral: '#b6c2d9'
@@ -161,6 +171,7 @@ const UI = (() => {
             cardLabel: 14, rowLabel: 17, cardSub: 13, rowRight: 16, toastTitle: 19, toastBody: 15
         },
         button: {
+            xl: { h: 68, font: 31, minW: 300, r: 19, lip: 7, icon: 30, pad: 34 },
             lg: { h: 56, font: 24, minW: 240, r: 14, lip: 6, icon: 24, pad: 28 },
             md: { h: 46, font: 19, minW: 180, r: 12, lip: 5, icon: 20, pad: 22 },
             sm: { h: 36, font: 15, minW: 110, r: 10, lip: 4, icon: 16, pad: 16 }
@@ -172,9 +183,9 @@ const UI = (() => {
         time: {
             backdrop: 150, enter: 220, stagger: 25, leave: 120, fade: 150, pulse: 560,
             sink: 50, press: 90, bounce: 160, knob: 140, scroll: 160, deny: 45,
-            toastIn: 320, toastOut: 200, toast: 3000, drift: 16000
+            toastIn: 320, toastOut: 200, toast: 3000, drift: 16000, spring: 260, sheen: 700, sheenGap: 2200
         },
-        lift: 2
+        lift: 3
     };
 
     const ICONS = ['star', 'starEmpty', 'coin', 'gem', 'gemEmpty', 'lock', 'trophy', 'gear', 'brush', 'clock',
@@ -184,6 +195,8 @@ const UI = (() => {
 
     const css = n => '#' + (n >>> 0).toString(16).padStart(6, '0').slice(-6);
     const isTouch = () => typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+    const calmFx = () => typeof Cinema !== 'undefined' && !!Cinema.gentle;
+    const quiet = () => !theme.motion || calmFx();
     const sound = name => { if (typeof playSound === 'function') playSound(name); };
     const roleOf = name => theme.roles[name] || theme.roles.neutral;
     const textColor = c => {
@@ -432,6 +445,22 @@ const UI = (() => {
         }
     }
 
+    // Brightens the top of an icon and deepens its foot. Multiplying keeps the
+    // dark outline dark.
+    function lightIcon(tex, size) {
+        const ctx = tex && tex.getContext && tex.getContext();
+        if (!ctx) return;
+        const img = ctx.getImageData(0, 0, size, size), d = img.data;
+        for (let y = 0; y < size; y++) {
+            const k = 1.28 - 0.52 * Math.max(0, Math.min(1, (y / size - 0.16) / 0.68));
+            for (let i = y * size * 4, e = i + size * 4; i < e; i += 4) {
+                d[i] *= k; d[i + 1] *= k; d[i + 2] *= k;
+            }
+        }
+        ctx.putImageData(img, 0, 0);
+        tex.refresh();
+    }
+
     // Icons are drawn once into a cached texture at twice their size (crisp
     // when the canvas is scaled up, and cheap to render every frame).
     function iconTexture(scene, name, size, color) {
@@ -442,6 +471,7 @@ const UI = (() => {
             drawIcon(g, name, size * k, color, box / 2, box / 2);
             g.generateTexture(key, box, box);
             g.destroy();
+            lightIcon(scene.textures.get(key), box);
         }
         return key;
     }
@@ -450,84 +480,357 @@ const UI = (() => {
         return scene.add.image(0, 0, iconTexture(scene, name, size, color)).setScale(0.5);
     }
 
-    // ---------- shared textures (code-drawn, persist across restarts) ----------
+    // ---------- painted textures (cached, persist across restarts) ----------
+
+    const rgba = (c, a) => `rgba(${c >> 16 & 255},${c >> 8 & 255},${c & 255},${a})`;
+    const even = v => Math.ceil(v / 2) * 2;
+
+    // A cached texture painted with 0,0 in its centre
+    function paintCentred(scene, key, w, h, draw) {
+        w = even(w); h = even(h);
+        return hdTexture(scene, key, w, h, ctx => { ctx.translate(w / 2, h / 2); draw(ctx, w, h); });
+    }
+    // Canvas shadows ignore the drawing scale, so the blur is given in layout px here
+    function castShadow(ctx, blur, dy, color, alpha) {
+        ctx.shadowColor = rgba(color, alpha);
+        ctx.shadowBlur = blur * HIRES_BAKE;
+        ctx.shadowOffsetY = dy * HIRES_BAKE;
+    }
+    function rr(ctx, x, y, w, h, r) {
+        const c = typeof r === 'number' ? [r, r, r, r] : r;      // tl, tr, br, bl
+        const m = Math.min(w, h) / 2, [a, b, d, e] = c.map(v => Math.max(0, Math.min(m, v)));
+        ctx.beginPath();
+        ctx.moveTo(x + a, y);
+        ctx.arcTo(x + w, y, x + w, y + h, b); ctx.arcTo(x + w, y + h, x, y + h, d);
+        ctx.arcTo(x, y + h, x, y, e); ctx.arcTo(x, y, x + w, y, a);
+        ctx.closePath();
+    }
+    function vfill(ctx, y0, y1, stops) {
+        const g = ctx.createLinearGradient(0, y0, 0, y1);
+        stops.forEach(([t, c, a]) => g.addColorStop(t, a === undefined ? css(c) : rgba(c, a)));
+        return g;
+    }
 
     function ensureTextures(scene) {
-        const tex = scene.textures;
-        if (!tex.exists('ui_vignette')) {
-            const ct = tex.createCanvas('ui_vignette', 533, 300);
-            const ctx = ct.getContext();
-            const grad = ctx.createRadialGradient(266, 150, 60, 266, 150, 330);
-            const ink = theme.color.ink, rgba = a => `rgba(${ink >> 16 & 255},${ink >> 8 & 255},${ink & 255},${a})`;
-            grad.addColorStop(0, rgba(0));
-            grad.addColorStop(0.6, rgba(0.25));
-            grad.addColorStop(1, rgba(0.75));
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, 533, 300);
-            ct.refresh();
-        }
-        if (!tex.exists('ui_pattern')) {
-            const ct = tex.createCanvas('ui_pattern', 96, 96);
-            const ctx = ct.getContext();
+        const ink = theme.color.ink;
+        hdTexture(scene, 'ui_vignette', 533, 300, ctx => {
+            const g = ctx.createRadialGradient(266, 150, 60, 266, 150, 330);
+            g.addColorStop(0, rgba(ink, 0)); g.addColorStop(0.55, rgba(ink, 0.18)); g.addColorStop(1, rgba(ink, 0.78));
+            ctx.fillStyle = g; ctx.fillRect(0, 0, 533, 300);
+        }, 2);
+        hdTexture(scene, 'ui_pattern', 96, 96, ctx => {
             ctx.fillStyle = css(theme.color.white);
-            [[12, 14, 2], [60, 30, 1.5], [36, 70, 2], [82, 82, 1.5], [80, 8, 1]].forEach(d => {
+            [[12, 14, 1.2], [60, 30, 0.8], [36, 70, 1.1], [82, 82, 0.8], [80, 8, 0.6]].forEach(d => {
                 ctx.beginPath(); ctx.arc(d[0], d[1], d[2], 0, Math.PI * 2); ctx.fill();
             });
-            // two tiny four-point stars
-            [[48, 48, 5], [14, 86, 4]].forEach(st => {
-                const [sx, sy, sr] = st;
+            [[48, 48, 5], [14, 86, 4]].forEach(([sx, sy, sr]) => {
                 ctx.beginPath();
-                ctx.moveTo(sx, sy - sr); ctx.lineTo(sx + sr * 0.3, sy - sr * 0.3); ctx.lineTo(sx + sr, sy);
-                ctx.lineTo(sx + sr * 0.3, sy + sr * 0.3); ctx.lineTo(sx, sy + sr); ctx.lineTo(sx - sr * 0.3, sy + sr * 0.3);
-                ctx.lineTo(sx - sr, sy); ctx.lineTo(sx - sr * 0.3, sy - sr * 0.3); ctx.closePath(); ctx.fill();
+                for (let i = 0; i < 8; i++) {
+                    const a = i * Math.PI / 4, r = i % 2 ? sr * 0.24 : sr;
+                    ctx.lineTo(sx + Math.cos(a) * r, sy + Math.sin(a) * r);
+                }
+                ctx.closePath(); ctx.fill();
             });
-            ct.refresh();
-        }
+        });
+        hdTexture(scene, 'ui_glow', 128, 128, ctx => {
+            const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+            [[0, 1], [0.2, 0.62], [0.45, 0.24], [0.72, 0.06], [1, 0]].forEach(([t, a]) => g.addColorStop(t, `rgba(255,255,255,${a})`));
+            ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+        });
+        // slanted band of light, for sweeps across keys and banners
+        hdTexture(scene, 'ui_sheen', 48, 64, ctx => {
+            ctx.transform(1, 0, -0.35, 1, 11, 0);
+            const g = ctx.createLinearGradient(0, 0, 48, 0);
+            [[0, 0], [0.35, 0.55], [0.5, 1], [0.6, 0.55], [1, 0]].forEach(([t, a]) => g.addColorStop(t, `rgba(255,255,255,${a})`));
+            ctx.fillStyle = g; ctx.fillRect(0, 0, 48, 64);
+        });
+        hdTexture(scene, 'ui_glint', 150, 12, ctx => {
+            ctx.translate(75, 6); ctx.scale(1, 0.05);
+            const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 75);
+            g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.3, 'rgba(200,225,255,0.5)'); g.addColorStop(1, 'rgba(160,200,255,0)');
+            ctx.fillStyle = g; ctx.fillRect(-75, -120, 150, 240);
+        });
     }
 
-    // ---------- drawing primitives ----------
-
-    function drawPanel(g, w, h, opts) {
-        const R = theme.radius.panel, C = theme.color;
-        const x = -w / 2, y = -h / 2;
-        g.fillStyle(C.ink, 0.22); g.fillRoundedRect(x - 2, y + 6, w + 4, h + 6, R + 2);
-        g.fillStyle(C.ink, 0.35); g.fillRoundedRect(x, y + 4, w, h + 2, R);
-        g.fillStyle(C.panelOutline, 1); g.fillRoundedRect(x, y, w, h, R);
-        const fill = opts.fill === 'dark' ? C.panelDark : C.panel;
-        g.fillStyle(opts.fill === 'dark' ? shade(C.panelHi, -0.25) : C.panelHi, 1);
-        g.fillRoundedRect(x + 3, y + 3, w - 6, h - 6, R - 2);
-        g.fillStyle(fill, 1);
-        g.fillRoundedRect(x + 3, y + 5, w - 6, h - 8, R - 2);
-        if (opts.header) {
-            const hc = opts.accent ? roleOf(opts.accent) : null;
-            const hh = 40;
-            g.fillStyle(hc ? hc.lip : C.panelDark, 1);
-            g.fillRoundedRect(x + 3, y + 3, w - 6, hh, { tl: R - 2, tr: R - 2, bl: 0, br: 0 });
-            g.fillStyle(hc ? hc.base : shade(C.panelDark, 0.08), 1);
-            g.fillRoundedRect(x + 3, y + 3, w - 6, hh - 3, { tl: R - 2, tr: R - 2, bl: 0, br: 0 });
-            g.fillStyle(theme.color.white, hc ? 0.18 : 0.06);
-            g.fillRoundedRect(x + 3, y + 3, w - 6, 2, { tl: 1, tr: 1, bl: 0, br: 0 });
-        }
+    // The hall behind full-screen menus: a night sky over hills and the tower
+    function paintHall(scene) {
+        return hdTexture(scene, 'ui_hall', VIEW_W, VIEW_H, (ctx, W, H) => {
+            ctx.fillStyle = vfill(ctx, 0, H, [[0, 0x0a1030], [0.42, 0x16255a], [0.78, 0x2a3a78], [1, 0x1c2a58]]);
+            ctx.fillRect(0, 0, W, H);
+            const glow = (x, y, r, c, a) => {
+                const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+                g.addColorStop(0, rgba(c, a)); g.addColorStop(1, rgba(c, 0));
+                ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+            };
+            glow(W / 2, H * 0.92, 560, 0x6f7be0, 0.42);
+            glow(W * 0.5, 60, 420, 0x3d5fc0, 0.28);
+            const rnd = hdRandom(77);
+            for (let i = 0; i < 170; i++) {
+                ctx.fillStyle = `rgba(215,228,255,${0.15 + rnd() * 0.55})`;
+                ctx.beginPath(); ctx.arc(rnd() * W, Math.pow(rnd(), 1.3) * H * 0.8, 0.4 + rnd() * 0.9, 0, 7); ctx.fill();
+            }
+            // the tower, far off, lit from within
+            const tower = (x, base, w, h, c) => {
+                ctx.fillStyle = vfill(ctx, base - h, base, [[0, c, 1], [1, c, 0.35]]);
+                ctx.beginPath(); ctx.moveTo(x - w, base); ctx.lineTo(x - w * 0.62, base - h); ctx.lineTo(x + w * 0.62, base - h); ctx.lineTo(x + w, base); ctx.fill();
+                for (let y = base - h; y < base - 30; y += h / 7) ctx.fillRect(x - w * 0.86, y, w * 1.72, 7);
+                for (let y = base - h + 18; y < base - 60; y += 22) for (let k = -1; k <= 1; k++) {
+                    if (rnd() < 0.45) continue;
+                    ctx.fillStyle = `rgba(255,214,130,${0.25 + rnd() * 0.4})`; ctx.fillRect(x + k * w * 0.32 - 1.5, y, 3, 6);
+                }
+            };
+            tower(W * 0.86, 590, 44, 620, 0x263673);
+            tower(W * 0.1, 600, 20, 250, 0x263673);
+            [[0x1b2a5e, 455, 46, 3, 3], [0x14204b, 505, 38, 9, 4], [0x0d1636, 555, 26, 14, 5]].forEach(([c, base, amp, seed, k]) => {
+                const n = hdRidge(seed, W, k === 3);
+                ctx.fillStyle = vfill(ctx, base - amp, H, [[0, shade(c, 0.12)], [0.4, c], [1, shade(c, -0.25)]]);
+                ctx.beginPath(); ctx.moveTo(0, H);
+                for (let x = 0; x <= W; x += 4) ctx.lineTo(x, base + n(x) * amp);
+                ctx.lineTo(W, H); ctx.fill();
+            });
+        });
     }
 
-    // A key: lip below, face on top. Face is drawn in its own graphics so it can lift.
-    function drawKeyLip(g, w, h, r, lip, rc) {
-        g.clear();
-        g.fillStyle(theme.color.ink, 0.3); g.fillRoundedRect(-w / 2 + 2, -h / 2 + lip + 3, w - 4, h, r);
-        g.fillStyle(theme.color.ink, 1); g.fillRoundedRect(-w / 2 - 2, -h / 2 - 2 + lip, w + 4, h + 4, r + 2);
-        g.fillStyle(rc.lip, 1); g.fillRoundedRect(-w / 2, -h / 2 + lip, w, h, r);
+    // Panel: soft shadow, bevelled rim, a pool of light at the top, fine
+    // weave, and a thin gold inlay on the larger ones
+    const PANEL_PAD = 26;
+    function paintPanel(scene, w, h, opts) {
+        const C = theme.color, R = theme.radius.panel, dark = opts.fill === 'dark';
+        const hc = opts.header ? (opts.accent ? roleOf(opts.accent) : { base: C.panelHi, light: shade(C.panelHi, 0.15), lip: C.panelDark }) : null;
+        const key = ['uipanel', w, h, opts.fill || '', opts.header ? (opts.accent || 'plain') : ''].join('_');
+        return paintCentred(scene, key, w + PANEL_PAD * 2, h + PANEL_PAD * 2, ctx => {
+            const x = -w / 2, y = -h / 2;
+            ctx.save();
+            castShadow(ctx, 18, 9, 0x030716, 0.6);
+            ctx.fillStyle = css(C.panelOutline);
+            rr(ctx, x - 1, y - 1, w + 2, h + 2, R + 1); ctx.fill();
+            ctx.restore();
+            // rim
+            ctx.fillStyle = vfill(ctx, y, y + h, dark ? [[0, 0x54699c], [0.25, 0x2c3d6b], [1, 0x1c294d]]
+                : [[0, 0x9db8f2], [Math.min(0.3, 40 / h), 0x5570b0], [1, 0x263665]]);
+            rr(ctx, x + 1.5, y + 1.5, w - 3, h - 3, R - 1); ctx.fill();
+            // body
+            const b = 3.2;
+            ctx.save();
+            rr(ctx, x + b, y + b, w - b * 2, h - b * 2, R - 2); ctx.clip();
+            ctx.fillStyle = vfill(ctx, y, y + h, dark ? [[0, 0x1b294e], [1, 0x0f1935]] : [[0, 0x2f4681], [0.4, 0x20325f], [1, 0x15213f]]);
+            ctx.fillRect(x, y, w, h);
+            ctx.save();
+            ctx.translate(0, y); ctx.scale(1, Math.min(0.6, h * 0.8 / w));
+            const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, w * 0.62);
+            pool.addColorStop(0, rgba(0x86a9ff, dark ? 0.16 : 0.3)); pool.addColorStop(1, rgba(0x86a9ff, 0));
+            ctx.fillStyle = pool; ctx.fillRect(x, 0, w, w);
+            ctx.restore();
+            ctx.strokeStyle = 'rgba(190,212,255,0.028)'; ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let k = x - h; k < x + w; k += 9) { ctx.moveTo(k, y + h); ctx.lineTo(k + h, y); }
+            ctx.stroke();
+            ctx.fillStyle = vfill(ctx, y + h - 34, y + h, [[0, 0x050a1c, 0], [1, 0x050a1c, 0.38]]);
+            ctx.fillRect(x, y + h - 34, w, 34);
+            if (hc) {
+                const hh = 40;
+                ctx.fillStyle = vfill(ctx, y, y + hh, [[0, shade(hc.light, 0.12)], [0.5, hc.base], [1, shade(hc.base, -0.16)]]);
+                ctx.fillRect(x, y, w, hh);
+                ctx.fillStyle = 'rgba(255,255,255,0.13)'; rr(ctx, x + 6, y + 5, w - 12, 14, [9, 9, 5, 5]); ctx.fill();
+                ctx.fillStyle = css(hc.lip); ctx.fillRect(x, y + hh, w, 3);
+                ctx.fillStyle = vfill(ctx, y + hh + 3, y + hh + 15, [[0, 0x050a1c, 0.5], [1, 0x050a1c, 0]]);
+                ctx.fillRect(x, y + hh + 3, w, 12);
+            }
+            ctx.restore();
+            // gold inlay with a stud in each corner
+            if (!dark && h > 96) {
+                const i = 8, top = hc ? 50 : i;
+                ctx.strokeStyle = vfill(ctx, y, y + h, [[0, 0xffdf94, 0.5], [0.5, 0xd9a94a, 0.2], [1, 0xffdf94, 0.34]]);
+                ctx.lineWidth = 1;
+                rr(ctx, x + i, y + top, w - i * 2, h - top - i, hc ? 5 : R - 6); ctx.stroke();
+                ctx.fillStyle = 'rgba(255,217,130,0.75)';
+                [[x + i, y + top], [x + w - i, y + top], [x + i, y + h - i], [x + w - i, y + h - i]].forEach(([px, py]) => {
+                    const ex = px < 0 ? 2.4 : -2.4, ey = py === y + top ? 2.4 : -2.4;
+                    ctx.beginPath(); ctx.moveTo(px + ex, py + ey - 3.4); ctx.lineTo(px + ex + 3.4, py + ey); ctx.lineTo(px + ex, py + ey + 3.4); ctx.lineTo(px + ex - 3.4, py + ey); ctx.fill();
+                });
+            }
+        });
     }
-    function drawKeyFace(g, w, h, r, rc, bright) {
-        g.clear();
-        g.fillStyle(theme.color.ink, 1); g.fillRoundedRect(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4, r + 2);
-        g.fillStyle(bright ? rc.light : rc.base, 1); g.fillRoundedRect(-w / 2, -h / 2, w, h, r);
-        g.fillStyle(theme.color.white, bright ? 0.24 : 0.17);
-        g.fillRoundedRect(-w / 2 + 4, -h / 2 + 3, w - 8, Math.round(h * 0.4), { tl: Math.max(2, r - 3), tr: Math.max(2, r - 3), bl: 4, br: 4 });
+
+    // Keys: the lip stays put, the face rides on it
+    const KEY_PAD = 14;
+    function paintKeyLip(scene, name, w, h, r, lip, rc) {
+        return paintCentred(scene, ['uilip', name, w, h].join('_'), w + KEY_PAD * 2, h + KEY_PAD * 2 + lip * 2, ctx => {
+            ctx.save();
+            castShadow(ctx, 9, 5, 0x030716, 0.6);
+            ctx.fillStyle = css(theme.color.ink);
+            rr(ctx, -w / 2 - 2, -h / 2 - 2 + lip, w + 4, h + 4, r + 2); ctx.fill();
+            ctx.restore();
+            ctx.fillStyle = vfill(ctx, h / 2 - r, h / 2 + lip, [[0, rc.lip], [0.7, shade(rc.lip, -0.12)], [1, shade(rc.lip, -0.35)]]);
+            rr(ctx, -w / 2, -h / 2 + lip, w, h, r); ctx.fill();
+        });
     }
-    function drawRing(g, w, h, r, pad) {
-        g.clear();
-        g.lineStyle(3, theme.color.gold, 1);
-        g.strokeRoundedRect(-w / 2 - pad, -h / 2 - pad, w + pad * 2, h + pad * 2, r + pad);
+    function paintKeyFace(scene, name, w, h, r, rc, bright) {
+        return paintCentred(scene, ['uiface', name, w, h, bright ? 1 : 0].join('_'), w + 8, h + 8, ctx => {
+            const x = -w / 2, y = -h / 2;
+            ctx.fillStyle = css(theme.color.ink); rr(ctx, x - 2, y - 2, w + 4, h + 4, r + 2); ctx.fill();
+            // rim: bright above, deep below
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, shade(rc.light, 0.6)], [0.3, rc.light], [1, shade(rc.lip, -0.05)]]);
+            rr(ctx, x, y, w, h, r); ctx.fill();
+            const up = bright ? 0.14 : 0;
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, shade(rc.light, 0.1 + up)], [0.48, shade(rc.base, up)], [1, shade(rc.base, -0.2 + up)]]);
+            rr(ctx, x + 1.6, y + 1.8, w - 3.2, h - 3.4, r - 1.6); ctx.fill();
+            // gloss: a soft arc across the upper half
+            ctx.save();
+            rr(ctx, x + 1.6, y + 1.8, w - 3.2, h - 3.4, r - 1.6); ctx.clip();
+            ctx.fillStyle = vfill(ctx, y, y + h * 0.52, [[0, 0xffffff, bright ? 0.42 : 0.32], [1, 0xffffff, 0.05]]);
+            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h * 0.36);
+            ctx.quadraticCurveTo(0, y + h * 0.6, x, y + h * 0.36); ctx.fill();
+            // light bouncing back up from below
+            ctx.save(); ctx.translate(0, y + h); ctx.scale(1, h * 0.55 / (w * 0.5));
+            const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w * 0.5);
+            g.addColorStop(0, rgba(shade(rc.light, 0.35), 0.5)); g.addColorStop(1, rgba(rc.light, 0));
+            ctx.fillStyle = g; ctx.fillRect(x, -w / 2, w, w / 2);
+            ctx.restore();
+            ctx.restore();
+        });
+    }
+
+    // Focus: a crisp gold line inside a soft halo
+    const RING_PAD = 22;
+    function paintRing(scene, w, h, r) {
+        w = Math.round(w); h = Math.round(h);
+        return paintCentred(scene, ['uiring', w, h, Math.round(r)].join('_'), w + RING_PAD * 2, h + RING_PAD * 2, ctx => {
+            // halo outside the shape only, so it never washes over the label
+            ctx.save();
+            ctx.beginPath(); ctx.rect(-w / 2 - RING_PAD, -h / 2 - RING_PAD, w + RING_PAD * 2, h + RING_PAD * 2);
+            const x = -w / 2, y = -h / 2;
+            ctx.moveTo(x + r, y); ctx.arcTo(x, y, x, y + h, r); ctx.arcTo(x, y + h, x + w, y + h, r);
+            ctx.arcTo(x + w, y + h, x + w, y, r); ctx.arcTo(x + w, y, x, y, r); ctx.closePath();
+            ctx.clip('evenodd');
+            castShadow(ctx, 16, 0, 0xffb52e, 1);
+            ctx.fillStyle = css(theme.color.gold);
+            rr(ctx, x, y, w, h, r); ctx.fill(); ctx.fill();
+            ctx.restore();
+            ctx.strokeStyle = vfill(ctx, y, y + h, [[0, 0xfff3c4], [0.5, 0xffd050], [1, 0xf5a91e]]);
+            ctx.lineWidth = 2.6; rr(ctx, x, y, w, h, r); ctx.stroke();
+        });
+    }
+
+    // Cards and list rows
+    function paintCard(scene, w, h, R, look) {
+        const C = theme.color, sel = look.indexOf('selected') === 0, locked = look.indexOf('locked') === 0, hot = /hot$/.test(look);
+        return paintCentred(scene, ['uicard', w, h, look].join('_'), w + 28, h + 28, ctx => {
+            const x = -w / 2, y = -h / 2;
+            ctx.save();
+            castShadow(ctx, sel ? 10 : 7, sel ? 0 : 4, sel ? 0x4fe06a : 0x030716, sel ? 0.75 : 0.5);
+            ctx.fillStyle = css(sel ? theme.roles.go.lip : C.ink);
+            rr(ctx, x - 1.5, y - 1.5, w + 3, h + 3, R + 1.5); ctx.fill();
+            ctx.restore();
+            const top = locked ? 0x222e52 : (hot ? 0x4666a8 : 0x334b84), low = locked ? 0x151d38 : (hot ? 0x2a4076 : 0x1e2e59);
+            ctx.fillStyle = sel ? vfill(ctx, y, y + h, [[0, 0xa8f5ae], [0.5, theme.roles.go.base], [1, 0x2f9438]])
+                : vfill(ctx, y, y + h, [[0, shade(top, locked ? 0.12 : 0.42)], [0.35, shade(top, 0.08)], [1, shade(low, -0.1)]]);
+            rr(ctx, x, y, w, h, R); ctx.fill();
+            const i = sel ? 3 : 1.5;
+            ctx.save();
+            rr(ctx, x + i, y + i, w - i * 2, h - i * 2, Math.max(2, R - i)); ctx.clip();
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, top], [1, low]]); ctx.fillRect(x, y, w, h);
+            if (!locked) {
+                ctx.fillStyle = 'rgba(255,255,255,0.05)';
+                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + w * 0.62, y); ctx.lineTo(x + w * 0.62 - h * 0.7, y + h); ctx.lineTo(x, y + h); ctx.fill();
+            }
+            ctx.restore();
+        });
+    }
+
+    // A sunken tray: scroll lists, tab strips, switches
+    function paintWell(scene, w, h, r) {
+        return paintCentred(scene, ['uiwell', w, h, r].join('_'), w + 12, h + 12, ctx => {
+            const x = -w / 2, y = -h / 2;
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, 0x060b1c], [0.5, 0x1a2850], [1, 0x54699c]]);
+            rr(ctx, x - 2, y - 2, w + 4, h + 4, r + 2); ctx.fill();
+            ctx.save();
+            rr(ctx, x, y, w, h, r); ctx.clip();
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, 0x0c142c], [1, 0x141f40]]); ctx.fillRect(x, y, w, h);
+            ctx.fillStyle = vfill(ctx, y, y + 12, [[0, 0x000000, 0.45], [1, 0x000000, 0]]); ctx.fillRect(x, y, w, 12);
+            ctx.restore();
+        });
+    }
+    function paintSwitch(scene, on, w, h) {
+        return paintCentred(scene, 'uiswitch_' + (on ? 1 : 0), w + 20, h + 20, ctx => {
+            const x = -w / 2, y = -h / 2, rc = theme.roles.go;
+            if (on) { ctx.save(); castShadow(ctx, 9, 0, rc.light, 0.75); }
+            ctx.fillStyle = css(theme.color.ink); rr(ctx, x - 2, y - 2, w + 4, h + 4, h / 2 + 2); ctx.fill();
+            if (on) ctx.restore();
+            ctx.fillStyle = on ? vfill(ctx, y, y + h, [[0, rc.lip], [0.4, rc.base], [1, rc.light]]) : vfill(ctx, y, y + h, [[0, 0x1b2540], [1, 0x3a4768]]);
+            rr(ctx, x, y, w, h, h / 2); ctx.fill();
+        });
+    }
+    function paintKnob(scene, r) {
+        return paintCentred(scene, 'uiknob_' + r, r * 2 + 12, r * 2 + 12, ctx => {
+            ctx.save(); castShadow(ctx, 5, 2, 0x000000, 0.6);
+            ctx.fillStyle = css(theme.color.ink); ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill(); ctx.restore();
+            ctx.fillStyle = vfill(ctx, -r, r, [[0, 0xffffff], [1, 0xb9c6e2]]); ctx.beginPath(); ctx.arc(0, 0, r - 1.6, 0, 7); ctx.fill();
+            ctx.fillStyle = vfill(ctx, -r, r, [[0, 0xdfe7f7], [1, 0xffffff]]); ctx.beginPath(); ctx.arc(0, 0, r - 4.6, 0, 7); ctx.fill();
+        });
+    }
+    function paintKeyCap(scene, w, h, r) {
+        return paintCentred(scene, ['uikeycap', w, h].join('_'), w + 6, h + 6, ctx => {
+            const x = -w / 2, y = -h / 2, C = theme.color;
+            ctx.fillStyle = css(C.ink); rr(ctx, x - 1, y - 1, w + 2, h + 3, r + 1); ctx.fill();
+            ctx.fillStyle = css(C.keyCapEdge); rr(ctx, x, y + 1, w, h, r); ctx.fill();
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, 0xffffff], [1, 0xcfdaf0]]); rr(ctx, x, y, w, h - 2, r); ctx.fill();
+        });
+    }
+
+    // Title ribbon: folded tails, silk sheen, gold piping
+    function paintRibbon(scene, w, h) {
+        const C = theme.color, tail = 38, drop = 9;
+        return paintCentred(scene, ['uiribbon', w, h].join('_'), w + tail * 2 + 40, h + 50, ctx => {
+            const L = -w / 2, R = w / 2, T = -h / 2, B = h / 2;
+            [-1, 1].forEach(sx => {
+                const xo = sx < 0 ? L : R, xe = xo + sx * tail;
+                const path = () => {
+                    ctx.beginPath(); ctx.moveTo(xo - sx * 14, T + drop); ctx.lineTo(xe + sx * 10, T + drop); ctx.lineTo(xe - sx * 4, drop);
+                    ctx.lineTo(xe + sx * 10, B + drop); ctx.lineTo(xo - sx * 14, B + drop); ctx.closePath();
+                };
+                ctx.save(); castShadow(ctx, 9, 5, 0x030716, 0.55);
+                path(); ctx.fillStyle = css(C.ink); ctx.strokeStyle = css(C.ink); ctx.lineWidth = 5; ctx.lineJoin = 'round'; ctx.stroke(); ctx.restore();
+                const g = ctx.createLinearGradient(xo, 0, xe, 0);
+                g.addColorStop(0, css(shade(C.ribbonDark, -0.45))); g.addColorStop(0.6, css(C.ribbonDark)); g.addColorStop(1, css(shade(C.ribbonDark, 0.12)));
+                path(); ctx.fillStyle = g; ctx.fill();
+                ctx.fillStyle = css(shade(C.ribbonDark, -0.62));
+                ctx.beginPath(); ctx.moveTo(xo, B); ctx.lineTo(xo - sx * 14, B + drop); ctx.lineTo(xo, B + drop); ctx.fill();
+            });
+            ctx.save(); castShadow(ctx, 10, 5, 0x030716, 0.6);
+            ctx.fillStyle = css(C.ink); rr(ctx, L - 3, T - 3, w + 6, h + 6, 10); ctx.fill(); ctx.restore();
+            ctx.fillStyle = vfill(ctx, T, B, [[0, 0xf26a72], [0.12, 0xd9434f], [0.6, 0xbb2f3f], [1, 0x8f2031]]);
+            rr(ctx, L, T, w, h, 8); ctx.fill();
+            ctx.save(); rr(ctx, L, T, w, h, 8); ctx.clip();
+            const silk = ctx.createLinearGradient(L, 0, R, 0);
+            [[0, 0x000000, 0.28], [0.12, 0xffffff, 0.1], [0.3, 0xffffff, 0], [0.5, 0xffffff, 0.16], [0.7, 0xffffff, 0], [0.88, 0xffffff, 0.1], [1, 0x000000, 0.28]]
+                .forEach(([t, c, a]) => silk.addColorStop(t, rgba(c, a)));
+            ctx.fillStyle = silk; ctx.fillRect(L, T, w, h);
+            ctx.restore();
+            ctx.strokeStyle = vfill(ctx, T, B, [[0, 0xffe7a0], [0.5, 0xe0a83c], [1, 0xffd878]]);
+            ctx.lineWidth = 1.6;
+            [T + 5.5, B - 5.5].forEach(y => { ctx.beginPath(); ctx.moveTo(L + 8, y); ctx.lineTo(R - 8, y); ctx.stroke(); });
+        });
+    }
+
+    function paintToast(scene, w, h, accent) {
+        const C = theme.color;
+        return paintCentred(scene, ['uitoast', w, h, accent].join('_'), w + 44, h + 44, ctx => {
+            const x = -w / 2, y = -h / 2;
+            ctx.save(); castShadow(ctx, 15, 6, 0x030716, 0.7);
+            ctx.fillStyle = css(C.ink); rr(ctx, x - 2, y - 2, w + 4, h + 4, 16); ctx.fill(); ctx.restore();
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, shade(accent, 0.55)], [0.4, accent], [1, shade(accent, -0.5)]]);
+            rr(ctx, x, y, w, h, 14); ctx.fill();
+            ctx.save(); rr(ctx, x + 2, y + 2, w - 4, h - 4, 12); ctx.clip();
+            ctx.fillStyle = vfill(ctx, y, y + h, [[0, 0x31488a], [1, 0x16223f]]); ctx.fillRect(x, y, w, h);
+            const g = ctx.createRadialGradient(x + 38, 0, 0, x + 38, 0, 210);
+            g.addColorStop(0, rgba(accent, 0.45)); g.addColorStop(1, rgba(accent, 0));
+            ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+            ctx.restore();
+            ctx.fillStyle = css(shade(accent, -0.35)); ctx.beginPath(); ctx.arc(x + 38, 0, 24, 0, 7); ctx.fill();
+            ctx.fillStyle = vfill(ctx, -22, 22, [[0, shade(accent, 0.5)], [1, shade(accent, -0.15)]]); ctx.beginPath(); ctx.arc(x + 38, 0, 22.5, 0, 7); ctx.fill();
+            ctx.fillStyle = vfill(ctx, -20, 20, [[0, 0x101a38], [1, 0x263763]]); ctx.beginPath(); ctx.arc(x + 38, 0, 19.5, 0, 7); ctx.fill();
+        });
     }
 
     // ---------- screen stack and global input ----------
@@ -550,7 +853,16 @@ const UI = (() => {
         }
     }
 
+    // An opaque screen hides the world, so the main camera can rest
+    function syncWorldCamera() {
+        const cam = boundScene && boundScene.cameras && boundScene.cameras.main;
+        if (cam) cam.setVisible(!stack.some(s => s.opaque && s.state === 'open'));
+    }
+
     function syncUiCameraInput() {
+        // The on-screen pad would sit on top of the buttons and eat their taps
+        const pad = document.getElementById('touch-controls');
+        if (pad) pad.classList.toggle('menu-open', stack.some(s => s.modal));
         // The legacy 800px menu camera sits above the main camera, so it would
         // win clicks over a kit screen. Turn its input off under a modal screen.
         if (typeof uiCamera !== 'undefined' && uiCamera) {
@@ -595,6 +907,10 @@ const UI = (() => {
 
     // ---------- the screen ----------
 
+    function dropTweens(rec) {
+        ['_pulseTween', '_sheenTween'].forEach(k => { if (rec[k]) { rec[k].stop(); rec[k] = null; } });
+    }
+
     let screenCounter = 0;
 
     class Screen {
@@ -622,6 +938,9 @@ const UI = (() => {
             this._hoverHidden = false;
             this._timers = [];
             this._listeners = [];
+            this._ticks = [];
+            this._glints = [];
+            this._born = 0;
             this._updater = () => this._update();
             scene.events.on('postupdate', this._updater);
 
@@ -646,7 +965,9 @@ const UI = (() => {
             return obj;
         }
 
-        add(obj, layer) { return this._adopt(obj, layer === undefined ? 3 : layer); }
+        add(obj, layer, info) { return this._adopt(obj, layer === undefined ? 3 : layer, info); }
+
+        onUpdate(fn) { this._ticks.push(fn); }
 
         _later(ms, fn) {
             const t = this.scene.time.delayedCall(ms, () => {
@@ -657,19 +978,52 @@ const UI = (() => {
             return t;
         }
 
+        // 'dim': the blurred world, darkened towards the edges. 'solid': a night
+        // sky over the tower, with drifting light and rising motes.
         _makeBackdrop(kind) {
             const scene = this.scene, C = theme.color;
-            const g = scene.add.graphics();
-            g.fillStyle(C.backdrop, kind === 'solid' ? 0.95 : 0.62);
-            g.fillRect(0, 0, VIEW_W, VIEW_H);
-            this._adopt(g, 0, { backdrop: true });
-            const v = scene.add.image(0, 0, 'ui_vignette').setOrigin(0, 0).setDisplaySize(VIEW_W, VIEW_H);
-            this._adopt(v, 0, { backdrop: true });
-            if (kind === 'solid') {
-                const t = scene.add.tileSprite(0, 0, VIEW_W, VIEW_H, 'ui_pattern').setOrigin(0, 0).setAlpha(0.07);
-                this._adopt(t, 0, { backdrop: true, keepAlpha: true });
-                this._pattern = t;
+            const full = (key, alpha) => {
+                const i = scene.add.image(0, 0, key).setOrigin(0, 0).setDisplaySize(VIEW_W, VIEW_H);
+                if (alpha !== undefined) i.setAlpha(alpha);
+                return this._adopt(i, 0, { backdrop: true });
+            };
+            if (kind !== 'solid') {
+                const g = scene.add.graphics();
+                g.fillStyle(C.backdrop, 0.5);
+                g.fillRect(0, 0, VIEW_W, VIEW_H);
+                this._adopt(g, 0, { backdrop: true });
+                full('ui_vignette');
+                return;
             }
+            this.opaque = true;
+            full(paintHall(scene));
+            const t = scene.add.tileSprite(0, 0, VIEW_W, VIEW_H, 'ui_pattern').setOrigin(0, 0).setAlpha(0.1);
+            this._adopt(t, 0, { backdrop: true, keepAlpha: true });
+            this._pattern = t;
+            const glows = [[250, 150, 0x3f6bff, 0.2, 6.2], [820, 210, 0x9a4bff, 0.17, 5], [560, 560, 0x22b8d8, 0.12, 5.6]].map(([x, y, tint, a, size], i) => {
+                const m = scene.add.image(x, y, 'ui_glow').setTint(tint).setBlendMode(Phaser.BlendModes.ADD).setScale(size).setAlpha(a);
+                this._adopt(m, 0, { backdrop: true });
+                return { m, x, y, i };
+            });
+            full('ui_vignette', 0.8);
+            if (typeof lowFxMode !== 'undefined' && lowFxMode || quiet()) return;
+            const motes = [];
+            for (let i = 0; i < 16; i++) {
+                const m = scene.add.image(0, 0, 'ui_glow').setBlendMode(Phaser.BlendModes.ADD)
+                    .setTint(i % 3 ? 0x9fc4ff : 0xffd98a).setScale(0.05 + (i % 5) * 0.022).setAlpha(0);
+                this._adopt(m, 0, { noAnim: true });
+                motes.push({ m, x: (i * 197) % VIEW_W, y: (i * 131) % VIEW_H, v: 7 + (i * 5) % 13, p: i * 1.7 });
+            }
+            this.onUpdate((t) => {
+                const s = t / 1000;
+                glows.forEach(g => g.m.setPosition(g.x + Math.sin(s * 0.13 + g.i * 2) * 90, g.y + Math.cos(s * 0.17 + g.i) * 46));
+                const shown = this.state === 'open' ? 1 : 0;
+                motes.forEach(o => {
+                    const y = o.y - s * o.v, wrap = ((y % 620) + 620) % 620;
+                    o.m.setPosition(o.x + Math.sin(s * 0.5 + o.p) * 18, wrap - 10)
+                        .setAlpha(shown * Math.min(1, s) * (0.25 + 0.3 * Math.sin(s * 1.3 + o.p)));
+                });
+            });
         }
 
         // ----- focus records -----
@@ -799,6 +1153,7 @@ const UI = (() => {
         }
 
         _look(rec, extra) {
+            if (this.state === 'closed') return;      // a click can close the screen under its own button
             if (!rec || !rec.look) return;
             const focused = rec === this.focused && !this._hoverHidden;
             rec.look(Object.assign({ focused: focused, pressed: false, enabled: rec.enabled }, extra || {}), rec);
@@ -959,6 +1314,7 @@ const UI = (() => {
                 if (this.state !== 'opening') return;
                 this.state = 'open';
                 this.inputEnabled = true;
+                syncWorldCamera();
                 if (!this.focused) this._initialFocus();
                 else this._look(this.focused);
             };
@@ -971,6 +1327,7 @@ const UI = (() => {
             return o._uiRest;
         }
 
+        // Panels first, then what stands on them from top to bottom
         _animateIn() {
             if (!theme.motion) return 0;
             const T = theme.time, tw = this.scene.tweens;
@@ -987,20 +1344,26 @@ const UI = (() => {
                     return;
                 }
                 const isCtl = o._ui.layer >= 4 && o._uiRec;
-                const delay = isCtl ? Math.min(240, 60 + (n++) * T.stagger) : 0;
+                const delay = isCtl ? Math.min(240, 60 + (n++) * T.stagger)
+                    : (o._ui.panel || pop ? 0 : Math.min(150, 30 + rest.y * 0.2));
                 o.setAlpha(0);
-                const to = { alpha: rest.alpha };
+                const to = { alpha: { value: rest.alpha, ease: 'Quad.easeOut' } };
                 if (pop) {
-                    o.x = centre.x + (rest.x - centre.x) * 0.9; o.y = centre.y + (rest.y - centre.y) * 0.9;
-                    o.setScale(rest.sx * 0.9, rest.sy * 0.9);
+                    o.x = centre.x + (rest.x - centre.x) * 0.82; o.y = centre.y + (rest.y - centre.y) * 0.82;
+                    o.setScale(rest.sx * 0.82, rest.sy * 0.82);
                     Object.assign(to, { x: rest.x, y: rest.y, scaleX: rest.sx, scaleY: rest.sy });
                 } else if (!fade) {
-                    o.y = rest.y + 24;
+                    o.y = rest.y + (o._ui.panel ? 34 : 22);
                     to.y = rest.y;
+                    if (isCtl || o._ui.panel) {
+                        const k = isCtl ? 0.86 : 0.97;
+                        o.setScale(rest.sx * k, rest.sy * k);
+                        Object.assign(to, { scaleX: rest.sx, scaleY: rest.sy });
+                    }
                 }
                 tw.add(Object.assign({
                     targets: o, duration: T.enter, delay: delay,
-                    ease: fade ? 'Quad.easeOut' : 'Back.easeOut', easeParams: fade ? undefined : [1.3]
+                    ease: fade ? 'Quad.easeOut' : 'Back.easeOut', easeParams: fade ? undefined : [1.7]
                 }, to));
                 end = Math.max(end, delay + T.enter);
             });
@@ -1009,7 +1372,7 @@ const UI = (() => {
         }
 
         _driftPattern() {
-            if (!theme.motion || !this._pattern) return;
+            if (quiet() || !this._pattern) return;
             this.scene.tweens.add({ targets: this._pattern, tilePositionX: 96, tilePositionY: -96, duration: theme.time.drift, repeat: -1 });
         }
 
@@ -1031,6 +1394,7 @@ const UI = (() => {
             if (this.state === 'closing' || this.state === 'closed') return;
             if (this.state === 'new') { this.destroy(); if (cb) cb(); return; }
             this.state = 'closing';
+            syncWorldCamera();
             this.inputEnabled = false;
             const finish = () => {
                 this.destroy();
@@ -1044,7 +1408,8 @@ const UI = (() => {
                 tw.killTweensOf(o);
                 const to = { alpha: 0 };
                 if (!o._ui.backdrop) {
-                    if (pop) { to.scaleX = o.scaleX * 0.94; to.scaleY = o.scaleY * 0.94; } else to.y = o.y + 12;
+                    if (pop || o._uiRec) { to.scaleX = o.scaleX * 0.92; to.scaleY = o.scaleY * 0.92; }
+                    if (!pop) to.y = o.y + (o._ui.panel ? 14 : -10);
                 }
                 tw.add(Object.assign({ targets: o, duration: T.leave, ease: 'Quad.easeIn' }, to));
             });
@@ -1064,7 +1429,7 @@ const UI = (() => {
             this._timers = [];
             this._listeners.forEach(l => { try { l.target.off(l.event, l.fn); } catch (e) { /* gone */ } });
             this._listeners = [];
-            this.focusables.forEach(r => { if (r._pulseTween) { r._pulseTween.stop(); r._pulseTween = null; } });
+            this.focusables.forEach(r => { dropTweens(r); });
             this.lists.forEach(l => l._destroyMask());
             this.objects.forEach(o => {
                 try { if (scene.tweens) scene.tweens.killTweensOf(o); } catch (e) { /* gone */ }
@@ -1073,6 +1438,7 @@ const UI = (() => {
             this.objects = [];
             const idx = stack.indexOf(this);
             if (idx !== -1) stack.splice(idx, 1);
+            syncWorldCamera();
             syncUiCameraInput();
             if (wasOpen && !silent) {
                 // a held Space / Up must not jump on the first gameplay frame
@@ -1090,6 +1456,47 @@ const UI = (() => {
 
         _update() {
             this.lists.forEach(l => l._sync());
+            const delta = this.scene.game.loop.delta;
+            this._born += delta;
+            const t = this._born;
+            // a glint of light slides along the top edge of each panel in turn
+            if (this._glints.length && !quiet()) {
+                this._glints.forEach((g, i) => {
+                    const p = (t * 0.00011 + i * 0.23) % 1 / 0.3;
+                    if (p < 1) g.x = -g._half + p * g._half * 2;
+                    g.setAlpha(p < 1 ? Math.sin(p * Math.PI) * 0.9 : 0);
+                });
+            }
+            for (let i = 0; i < this._ticks.length; i++) this._ticks[i](t, Math.min(0.05, delta / 1000));
+        }
+
+        // The kit's springy key: `top` lifts under focus, sinks when pressed
+        _spring(top, st, lip, enabled) {
+            const tw = this.scene.tweens;
+            tw.killTweensOf(top);
+            const up = st.focused && enabled;
+            const y = st.pressed ? lip - 1 : (up ? -theme.lift : 0);
+            const sx = st.pressed ? 0.985 : (up ? 1.025 : 1), sy = st.pressed ? 0.96 : sx;
+            if (!theme.motion || this.state === 'closed') { top.setPosition(0, y).setScale(1); return; }
+            if (st.bounce) { top.y = lip - 1; top.setScale(1.03, 0.9); }
+            if (top.y === y && top.scaleX === sx && top.scaleY === sy) return;
+            tw.add({ targets: top, y: y, scaleX: sx, scaleY: sy, duration: st.pressed ? theme.time.sink : theme.time.spring,
+                ease: st.pressed ? 'Quad.easeOut' : 'Back.easeOut', easeParams: st.pressed ? undefined : [st.bounce ? 4 : 2.6] });
+        }
+
+        // A band of light crosses a focused key, then waits
+        _sheen(rec, img, w, on) {
+            if (rec._sheenTween) {
+                if (on) return;
+                rec._sheenTween.stop(); rec._sheenTween = null;
+            }
+            img.setAlpha(0);
+            if (!on || quiet()) return;
+            const half = w / 2 - 16;
+            rec._sheenTween = this.scene.tweens.addCounter({
+                from: 0, to: 1, duration: theme.time.sheen, repeat: -1, repeatDelay: theme.time.sheenGap, ease: 'Sine.easeInOut',
+                onUpdate: (t) => { const v = t.getValue(); img.setX(-half + v * half * 2).setAlpha(Math.sin(v * Math.PI) * 0.55); }
+            });
         }
 
         // Replace the content made by the previous rebuild(fn) with a cross-fade
@@ -1101,7 +1508,7 @@ const UI = (() => {
             const keepKind = oldFocused ? oldFocused.kind : null;
             // drop the old group's records now so focus cannot land on them
             const oldRecs = this.focusables.filter(r => oldGroup && r.group === oldGroup);
-            oldRecs.forEach(r => { if (r._pulseTween) { r._pulseTween.stop(); r._pulseTween = null; } });
+            oldRecs.forEach(r => { dropTweens(r); });
             this.focusables = this.focusables.filter(r => oldRecs.indexOf(r) === -1);
             this.lists = this.lists.filter(l => {
                 if (oldGroup && l.group === oldGroup) { l._destroyMask(); return false; }
@@ -1158,24 +1565,18 @@ const UI = (() => {
         panel(x, y, w, h, o) {
             o = o || {};
             const c = box(this.scene, x, y);
-            // static, so it is drawn once into a cached texture
-            const key = ['uipanel', w, h, o.fill || '', o.header ? (o.accent || 'plain') : ''].join('_');
-            const padX = 4, padT = 4, tw = Math.ceil(w + padX * 2), th = Math.ceil(h + padT + 16);
-            if (!this.scene.textures.exists(key)) {
-                const g = this.scene.make.graphics({ add: false });
-                g.translateCanvas(tw / 2, padT + h / 2);
-                drawPanel(g, w, h, o);
-                g.generateTexture(key, tw, th);
-                g.destroy();
-            }
-            const img = this.scene.add.image(0, 0, key).setOrigin(0.5, (padT + h / 2) / th);
-            c.add(img);
+            c.add(this.scene.add.image(0, 0, paintPanel(this.scene, w, h, o)));
             if (o.header) {
-                const t = this.scene.add.text(0, -h / 2 + 23, String(o.header).toUpperCase(),
+                const t = this.scene.add.text(0, -h / 2 + 22, String(o.header).toUpperCase(),
                     textStyle(theme.size.header, 'light', { stroke: css(theme.color.ink), strokeThickness: 4 })).setOrigin(0.5);
                 if (t.setLetterSpacing) t.setLetterSpacing(1.5);
                 c.add(t);
             }
+            const gl = this.scene.add.image(0, -h / 2 + 2, 'ui_glint').setBlendMode(Phaser.BlendModes.ADD).setAlpha(0);
+            gl._half = Math.max(0, w / 2 - 82);
+            c.add(gl);
+            this._glints.push(gl);
+            c.on('destroy', () => { this._glints = this._glints.filter(g => g !== gl); });
             c.setSize(w, h);
             c.panelW = w; c.panelH = h;
             return this._adopt(c, 1, { panel: true });
@@ -1191,30 +1592,14 @@ const UI = (() => {
                 shadow: { offsetX: 0, offsetY: 4, color: theme.text.black, blur: 0, fill: true, stroke: true }
             })).setOrigin(0.5, 0.5);
             if (t.setLetterSpacing) t.setLetterSpacing(o.ribbon ? 2 : 1);
+            // lit from above: pale at the top, deep at the foot
+            const base = numColor(textColor(o.color || 'gold'));
+            const g = t.context.createLinearGradient(0, t.height * 0.2, 0, t.height * 0.8);
+            g.addColorStop(0, css(shade(base, 0.62))); g.addColorStop(0.45, css(base)); g.addColorStop(1, css(shade(base, -0.16)));
+            t.setFill(g);
             let rib = null;
-            const drawRibbon = () => {
-                if (!rib) return;
-                const w = Math.max(220, t.width + 90), h = size + 26, tail = 34, drop = 9;
-                rib.clear();
-                const L = -w / 2, R = w / 2, T = -h / 2, B = h / 2;
-                const tails = (sx) => {
-                    const xo = sx < 0 ? L : R, xe = xo + sx * tail;
-                    return [V(xo - sx * 6, T + drop), V(xe + sx * 10, T + drop), V(xe - sx * 2, (T + B) / 2 + drop),
-                        V(xe + sx * 10, B + drop), V(xo - sx * 6, B + drop)];
-                };
-                [-1, 1].forEach(sx => {
-                    rib.fillStyle(C.ink, 1); rib.fillPoints(tails(sx).map(p => V(p.x + sx * 2, p.y + 2)), true);
-                    rib.fillStyle(C.ribbonDark, 1); rib.fillPoints(tails(sx), true);
-                    rib.fillStyle(shade(C.ribbonDark, -0.35), 1);
-                    const xo = sx < 0 ? L : R;
-                    rib.fillPoints([V(xo, B), V(xo - sx * 10, B + drop), V(xo, B + drop)], true);
-                });
-                rib.fillStyle(C.ink, 1); rib.fillRoundedRect(L - 3, T - 3, w + 6, h + 6, 10);
-                rib.fillStyle(C.ribbon, 1); rib.fillRoundedRect(L, T, w, h, 8);
-                rib.fillStyle(theme.color.white, 0.16); rib.fillRoundedRect(L + 4, T + 3, w - 8, h * 0.38, { tl: 6, tr: 6, bl: 3, br: 3 });
-                rib.fillStyle(shade(C.ribbon, -0.25), 1); rib.fillRect(L + 4, B - 6, w - 8, 3);
-            };
-            if (o.ribbon) { rib = scene.add.graphics(); c.add(rib); drawRibbon(); t.y = -2; }
+            const drawRibbon = () => { if (rib) rib.setTexture(paintRibbon(scene, even(Math.max(220, t.width + 90)), size + 26)); };
+            if (o.ribbon) { rib = scene.add.image(0, 0, 'ui_glow'); c.add(rib); drawRibbon(); t.y = -1; }
             c.add(t);
             c.text = t;
             c.setText = (s) => { t.setText(s); drawRibbon(); return c; };
@@ -1255,13 +1640,15 @@ const UI = (() => {
                 o.mono ? { fontFamily: theme.fontMono } : {})).setOrigin(0, 0.5);
             c.add([bg, ic, t]);
             const layout = () => {
-                const w = 14 + 22 + 8 + t.width + 14, h = 32;
+                const w = 14 + 22 + 8 + t.width + 14, h = 32, r = theme.radius.chip;
                 const ox = o.align === 'left' ? w / 2 : (o.align === 'right' ? -w / 2 : 0);
                 bg.x = ox; ic.x = 0;
                 bg.clear();
-                bg.fillStyle(C.ink, 0.9); bg.fillRoundedRect(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4, theme.radius.chip + 2);
-                bg.fillStyle(C.chip, 1); bg.fillRoundedRect(-w / 2, -h / 2, w, h, theme.radius.chip);
-                bg.fillStyle(theme.color.white, 0.07); bg.fillRoundedRect(-w / 2 + 3, -h / 2 + 2, w - 6, 10, { tl: 10, tr: 10, bl: 3, br: 3 });
+                bg.fillStyle(C.ink, 0.35); bg.fillRoundedRect(-w / 2 - 2, -h / 2 + 1, w + 4, h + 4, r + 2);
+                bg.fillStyle(C.ink, 1); bg.fillRoundedRect(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4, r + 2);
+                bg.fillStyle(shade(C.panelHi, 0.22), 1); bg.fillRoundedRect(-w / 2, -h / 2, w, h, r);
+                bg.fillStyle(C.chip, 1); bg.fillRoundedRect(-w / 2 + 1.2, -h / 2 + 1.5, w - 2.4, h - 2.5, r - 1);
+                bg.fillStyle(C.cardHi, 0.55); bg.fillRoundedRect(-w / 2 + 5, -h / 2 + 3, w - 10, 10, 5);
                 ic.setPosition(ox - w / 2 + 14 + 11, 0);
                 t.setPosition(ox - w / 2 + 14 + 22 + 8, 0);
                 c.setSize(w, h);
@@ -1275,10 +1662,12 @@ const UI = (() => {
         hintBar(items) {
             const scene = this.scene, C = theme.color;
             const c = box(scene, VIEW_W / 2, VIEW_H - 18);
-            const bg = scene.add.graphics();
-            bg.fillStyle(C.ink, 0.72); bg.fillRect(-VIEW_W / 2, -18, VIEW_W, 36);
-            bg.fillStyle(theme.color.white, 0.06); bg.fillRect(-VIEW_W / 2, -18, VIEW_W, 1);
-            c.add(bg);
+            c.add(scene.add.image(0, 0, hdTexture(scene, 'ui_hintbar', VIEW_W, 36, ctx => {
+                ctx.fillStyle = vfill(ctx, 0, 36, [[0, 0x0a1226, 0.66], [1, 0x050a18, 0.9]]); ctx.fillRect(0, 0, VIEW_W, 36);
+                const g = ctx.createLinearGradient(0, 0, VIEW_W, 0);
+                g.addColorStop(0, 'rgba(150,185,255,0)'); g.addColorStop(0.5, 'rgba(170,200,255,0.55)'); g.addColorStop(1, 'rgba(150,185,255,0)');
+                ctx.fillStyle = g; ctx.fillRect(0, 0, VIEW_W, 1);
+            })));
             const parts = [];
             if (typeof items === 'string') {
                 parts.push(scene.add.text(0, 0, items, textStyle(theme.size.small, 'dim')).setOrigin(0, 0.5));
@@ -1286,9 +1675,7 @@ const UI = (() => {
                 (items || []).forEach(([key, label]) => {
                     const kt = scene.add.text(0, 0, key, textStyle(theme.size.keyChip, 'dark')).setOrigin(0.5);
                     const kw = Math.max(26, kt.width + 14), kr = theme.radius.keyChip;
-                    const kg = scene.add.graphics();
-                    kg.fillStyle(C.keyCapEdge, 1); kg.fillRoundedRect(-kw / 2, -10, kw, 22, kr);
-                    kg.fillStyle(C.keyCap, 1); kg.fillRoundedRect(-kw / 2, -11, kw, 20, kr);
+                    const kg = scene.add.image(0, 0, paintKeyCap(scene, Math.ceil(kw), 22, kr));
                     const chip = scene.add.container(0, 0, [kg, kt]);
                     chip.chipW = kw;
                     kt.y = -1;
@@ -1321,16 +1708,17 @@ const UI = (() => {
             const scene = this.scene;
             const S = theme.button[o.size || 'md'] || theme.button.md;
             const c = box(scene, x, y);
-            const lipG = scene.add.graphics();
+            const lipI = scene.add.image(0, 0, 'ui_glow');
             const top = scene.add.container(0, 0);
-            const face = scene.add.graphics();
-            const ring = scene.add.graphics().setAlpha(0);
+            const face = scene.add.image(0, 0, 'ui_glow');
+            const sheen = scene.add.image(0, 0, 'ui_sheen').setBlendMode(Phaser.BlendModes.ADD).setAlpha(0);
+            const ring = scene.add.image(0, 0, 'ui_glow').setAlpha(0);
             const label = scene.add.text(0, 0, text, textStyle(S.font, 'light', {
                 stroke: theme.text.black, strokeThickness: 3
             })).setOrigin(0.5, 0.5);
             let ic = null;
-            top.add([face, label]);
-            c.add([lipG, top, ring]);
+            top.add([face, sheen, label]);
+            c.add([lipI, ring, top]);
             let roleName = o.role || 'go';
             let enabled = o.enabled !== false;
             let iconName = o.locked ? 'lock' : o.icon;
@@ -1342,7 +1730,7 @@ const UI = (() => {
             const layout = () => {
                 if (ic) { ic.destroy(); ic = null; }
                 const iconW = iconName ? S.icon + 8 : 0;
-                w = o.width || Math.max(S.minW, Math.ceil(label.width) + S.pad * 2 + iconW);
+                w = even(o.width || Math.max(S.minW, Math.ceil(label.width) + S.pad * 2 + iconW));
                 if (iconName) {
                     ic = makeIcon(scene, iconName, S.icon, enabled ? (o.iconColor !== undefined ? o.iconColor : theme.color.white) : theme.color.iconDisabled);
                     top.add(ic);
@@ -1353,8 +1741,9 @@ const UI = (() => {
                 label.setPosition(-groupW / 2 + iconW + label.width / 2, -1);
                 label.setColor(rc().text);
                 label.setStroke(rc().ink, 4);
-                drawKeyLip(lipG, w, h, S.r, S.lip, rc());
-                drawRing(ring, w, h + S.lip, S.r, 4);
+                sheen.setDisplaySize(44, h - 5);
+                lipI.setTexture(paintKeyLip(scene, enabled ? roleName : 'disabled', w, h, S.r, S.lip, rc()));
+                ring.setTexture(paintRing(scene, w + 7, h + S.lip + 7, S.r + 3.5));
                 ring.y = S.lip / 2;
                 const hitH = Math.max(h + S.lip, isTouch() ? theme.touchMinHit : 0);
                 c.setSize(w + 4, hitH);
@@ -1364,17 +1753,9 @@ const UI = (() => {
                 paint();
             };
             const paint = () => {
-                const bright = st.focused && enabled;
-                drawKeyFace(face, w, h, S.r, rc(), bright || st.pressed && enabled);
-                let ty = 0;
-                if (st.pressed) ty = S.lip - 1;
-                else if (st.focused && enabled) ty = -theme.lift;
-                scene.tweens.killTweensOf(top);
-                if (st.bounce && theme.motion) {
-                    top.y = S.lip - 1;
-                    scene.tweens.add({ targets: top, y: st.focused ? -theme.lift : 0, duration: theme.time.bounce, ease: 'Back.easeOut', easeParams: [3] });
-                } else top.y = ty;
-                ring.y = S.lip / 2 + (st.focused && enabled && !st.pressed ? -theme.lift / 2 : 0);
+                const bright = enabled && (st.focused || st.pressed);
+                face.setTexture(paintKeyFace(scene, enabled ? roleName : 'disabled', w, h, S.r, rc(), bright));
+                this._spring(top, st, S.lip, enabled);
             };
             c._uiCenter = () => { const m = c.getWorldTransformMatrix(); return { x: m.tx, y: m.ty }; };
             layout();
@@ -1387,6 +1768,7 @@ const UI = (() => {
                     st.focused = s.focused; st.pressed = s.pressed; st.bounce = !!s.bounce;
                     paint();
                     this._pulse(r, ring, s.focused);
+                    this._sheen(r, sheen, w, s.focused && enabled && !s.pressed);
                 }
             });
             c.record = rec;
@@ -1406,41 +1788,30 @@ const UI = (() => {
         iconButton(x, y, iconName, o) {
             o = o || {};
             const scene = this.scene;
-            const d = o.size || 44, r = d / 2, lip = 4;
+            const d = even(o.size || 44), lip = 4, on = o.enabled !== false;
             const c = box(scene, x, y);
-            const lipG = scene.add.graphics(), top = scene.add.container(0, 0), face = scene.add.graphics(), ring = scene.add.graphics().setAlpha(0);
-            const rc = o.enabled === false ? theme.roles.disabled : roleOf(o.role || 'neutral');
-            const ic = makeIcon(scene, iconName, Math.round(d * 0.46), o.enabled === false ? theme.color.iconDisabled
-                : (o.iconColor !== undefined ? o.iconColor : theme.color.white));
+            const top = scene.add.container(0, 0), ring = scene.add.image(0, lip / 2, paintRing(scene, d + 8, d + lip + 8, d / 2 + 4)).setAlpha(0);
+            const name = on ? (o.role || 'neutral') : 'disabled';
+            const rc = on ? roleOf(name) : theme.roles.disabled;
+            const face = scene.add.image(0, 0, paintKeyFace(scene, name, d, d, d / 2, rc, false));
+            const ic = makeIcon(scene, iconName, Math.round(d * 0.46), on ? (o.iconColor !== undefined ? o.iconColor : theme.color.white) : theme.color.iconDisabled);
             top.add([face, ic]);
-            c.add([lipG, top, ring]);
-            lipG.fillStyle(theme.color.ink, 0.3); lipG.fillCircle(0, lip + 3, r);
-            lipG.fillStyle(theme.color.ink, 1); lipG.fillCircle(0, lip, r + 2);
-            lipG.fillStyle(rc.lip, 1); lipG.fillCircle(0, lip, r);
-            const st = { focused: false, pressed: false };
-            const paint = (bounce) => {
-                face.clear();
-                face.fillStyle(theme.color.ink, 1); face.fillCircle(0, 0, r + 2);
-                face.fillStyle(st.focused || st.pressed ? rc.light : rc.base, 1); face.fillCircle(0, 0, r);
-                face.fillStyle(theme.color.white, 0.2); face.fillEllipse(0, -r * 0.45, r * 1.3, r * 0.6);
-                scene.tweens.killTweensOf(top);
-                const ty = st.pressed ? lip - 1 : (st.focused ? -theme.lift : 0);
-                if (bounce && theme.motion) {
-                    top.y = lip - 1;
-                    scene.tweens.add({ targets: top, y: st.focused ? -theme.lift : 0, duration: theme.time.bounce, ease: 'Back.easeOut', easeParams: [3] });
-                } else top.y = ty;
-                ring.clear(); ring.lineStyle(3, theme.color.gold, 1); ring.strokeCircle(0, lip / 2 - (st.focused ? 1 : 0), r + 6);
-            };
-            paint();
+            c.add([scene.add.image(0, 0, paintKeyLip(scene, name, d, d, d / 2, lip, rc)), ring, top]);
+            const st = { focused: false, pressed: false, bounce: false };
             const hit = Math.max(d + lip, isTouch() ? theme.touchMinHit : 0);
             c.setSize(hit, hit);
             c.setInteractive({ useHandCursor: true });
             c._uiCenter = () => { const m = c.getWorldTransformMatrix(); return { x: m.tx, y: m.ty }; };
             this._adopt(c, 4);
             const rec = this._register(c, {
-                kind: 'iconButton', label: o.label || iconName, default: o.default, enabled: o.enabled !== false,
+                kind: 'iconButton', label: o.label || iconName, default: o.default, enabled: on,
                 onActivate: () => { if (o.onClick) o.onClick(c); },
-                look: (s, r) => { st.focused = s.focused; st.pressed = s.pressed; paint(s.bounce); this._pulse(r, ring, s.focused); }
+                look: (s, r) => {
+                    st.focused = s.focused; st.pressed = s.pressed; st.bounce = !!s.bounce;
+                    face.setTexture(paintKeyFace(scene, name, d, d, d / 2, rc, on && (s.focused || s.pressed)));
+                    this._spring(top, st, lip, on);
+                    this._pulse(r, ring, s.focused);
+                }
             });
             c.record = rec;
             return c;
@@ -1449,36 +1820,29 @@ const UI = (() => {
         toggle(x, y, labelText, value, onChange, o) {
             o = o || {};
             const scene = this.scene, C = theme.color;
-            const w = o.width || 300, h = 44;
+            const w = even(o.width || 300), h = 44, rowH = 38;
             const c = box(scene, x, y);
-            const bg = scene.add.graphics(), sw = scene.add.graphics(), knob = scene.add.graphics(), ring = scene.add.graphics().setAlpha(0);
+            const bg = scene.add.image(0, 0, 'ui_glow'), ring = scene.add.image(0, 0, paintRing(scene, w + 8, rowH + 8, 15)).setAlpha(0);
+            const SW = 60, SH = 30, sx = w / 2 - 16 - SW / 2;
+            const sw = scene.add.image(sx, 0, 'ui_glow'), knob = scene.add.image(0, 0, paintKnob(scene, SH / 2 - 1));
             const t = scene.add.text(-w / 2 + 16, 0, labelText, textStyle(theme.size.body, 'light')).setOrigin(0, 0.5);
             const stateT = scene.add.text(0, 0, '', textStyle(theme.size.switchText, 'light')).setOrigin(0.5);
-            c.add([bg, t, sw, stateT, knob, ring]);
-            const SW = 60, SH = 30, sx = w / 2 - 16 - SW / 2;
+            c.add([bg, ring, t, sw, stateT, knob]);
             let val = !!value;
             const st = { focused: false };
             const paint = (animate) => {
-                bg.clear();
-                bg.fillStyle(st.focused ? C.cardHi : C.card, st.focused ? 1 : 0.75);
-                bg.fillRoundedRect(-w / 2, -h / 2, w, h, theme.radius.row);
-                sw.clear();
-                sw.fillStyle(C.ink, 1); sw.fillRoundedRect(sx - SW / 2 - 2, -SH / 2 - 2, SW + 4, SH + 4, SH / 2 + 2);
-                sw.fillStyle(val ? theme.roles.go.base : C.trackOff, 1); sw.fillRoundedRect(sx - SW / 2, -SH / 2, SW, SH, SH / 2);
-                sw.fillStyle(C.ink, 0.25); sw.fillRoundedRect(sx - SW / 2 + 2, -SH / 2 + 2, SW - 4, 6, 3);
+                bg.setTexture(paintCard(scene, w, rowH, theme.radius.row, st.focused ? 'normal_hot' : 'normal')).setAlpha(st.focused ? 1 : 0.8);
+                sw.setTexture(paintSwitch(scene, val, SW, SH));
                 stateT.setText(val ? 'ON' : 'OFF');
                 stateT.setPosition(val ? sx - SW / 2 + 17 : sx + SW / 2 - 18, 0);
                 stateT.setColor(val ? theme.text.white : theme.text.off);
                 const kx = val ? sx + SW / 2 - SH / 2 : sx - SW / 2 + SH / 2;
-                knob.clear();
-                knob.fillStyle(C.ink, 1); knob.fillCircle(0, 0, SH / 2 - 1);
-                knob.fillStyle(C.white, 1); knob.fillCircle(0, 0, SH / 2 - 3);
-                knob.fillStyle(C.knobShade, 1); knob.fillCircle(0, 2, SH / 2 - 7);
-                knob.fillStyle(C.white, 1); knob.fillCircle(0, 0, SH / 2 - 7);
                 scene.tweens.killTweensOf(knob);
-                if (animate && theme.motion) scene.tweens.add({ targets: knob, x: kx, duration: theme.time.knob, ease: 'Back.easeOut' });
-                else knob.x = kx;
-                ring.clear(); ring.lineStyle(3, C.gold, 1); ring.strokeRoundedRect(-w / 2 - 4, -h / 2 - 4, w + 8, h + 8, 15);
+                knob.setScale(1);
+                if (animate && theme.motion) {
+                    scene.tweens.add({ targets: knob, x: kx, duration: theme.time.knob * 1.6, ease: 'Back.easeOut', easeParams: [2.4] });
+                    scene.tweens.add({ targets: knob, scaleX: 1.25, scaleY: 0.86, duration: 70, yoyo: true });
+                } else knob.x = kx;
             };
             paint(false);
             c.setSize(w, Math.max(h, isTouch() ? theme.touchMinHit : 0));
@@ -1488,7 +1852,7 @@ const UI = (() => {
             const rec = this._register(c, {
                 kind: 'toggle', label: labelText, bounce: false, default: o.default,
                 onActivate: () => { val = !val; paint(true); if (onChange) onChange(val); },
-                look: (s, r) => { st.focused = s.focused; paint(false); this._pulse(r, ring, s.focused); }
+                look: (s, r) => { const was = st.focused; st.focused = s.focused; if (was !== s.focused) paint(false); this._pulse(r, ring, s.focused); }
             });
             c.record = rec;
             Object.defineProperty(c, 'value', { get: () => val });
@@ -1498,32 +1862,29 @@ const UI = (() => {
 
         slider(x, y, w, value01, onChange, o) {
             o = o || {};
-            const scene = this.scene, C = theme.color;
+            const scene = this.scene;
+            const H = 12, HR = 14;
             const c = box(scene, x, y);
-            const track = scene.add.graphics(), handle = scene.add.container(0, 0), hg = scene.add.graphics(), ring = scene.add.graphics().setAlpha(0);
-            handle.add([hg, ring]);
+            const well = scene.add.image(0, 0, paintWell(scene, even(w), H, H / 2)), fill = scene.add.graphics(), handle = scene.add.container(0, 0);
+            const ring = scene.add.image(0, 0, paintRing(scene, HR * 2 + 8, HR * 2 + 8, HR + 4)).setAlpha(0);
+            const dot = scene.add.graphics();
+            dot.fillStyle(theme.roles.nav.base, 1); dot.fillCircle(0, 0, 4.5);
+            dot.fillStyle(theme.roles.nav.light, 1); dot.fillCircle(-0.8, -1.2, 2.4);
+            handle.add([ring, scene.add.image(0, 0, paintKnob(scene, HR)), dot]);
             const valT = o.showValue === false ? null :
                 scene.add.text(w / 2 + 16, 0, '', textStyle(theme.size.sliderValue, 'light')).setOrigin(0, 0.5);
-            const H = 12, HR = 13;
             let val = Math.max(0, Math.min(1, value01 || 0));
             const st = { focused: false, dragging: false };
-            const items = [track, handle];
+            const items = [well, fill, handle];
             if (valT) items.push(valT);
             c.add(items);
             const paint = () => {
-                track.clear();
-                track.fillStyle(C.ink, 1); track.fillRoundedRect(-w / 2 - 2, -H / 2 - 2, w + 4, H + 4, H / 2 + 2);
-                track.fillStyle(C.track, 1); track.fillRoundedRect(-w / 2, -H / 2, w, H, H / 2);
-                const fw = Math.max(H, w * val);
-                track.fillStyle(theme.roles.nav.base, 1); track.fillRoundedRect(-w / 2, -H / 2, fw, H, H / 2);
-                track.fillStyle(theme.color.white, 0.22); track.fillRoundedRect(-w / 2 + 3, -H / 2 + 2, Math.max(0, fw - 6), 3, 1.5);
+                const rc = theme.roles.nav, fw = Math.max(H, w * val);
+                fill.clear();
+                fill.fillStyle(rc.lip, 1); fill.fillRoundedRect(-w / 2, -H / 2, fw, H, H / 2);
+                fill.fillStyle(st.focused ? shade(rc.light, 0.15) : rc.light, 1); fill.fillRoundedRect(-w / 2 + 1, -H / 2 + 1, fw - 2, H - 4, (H - 4) / 2);
+                fill.fillStyle(theme.color.white, 0.45); fill.fillRoundedRect(-w / 2 + 4, -H / 2 + 2, Math.max(0, fw - 8), 2.5, 1.2);
                 handle.x = -w / 2 + w * val;
-                hg.clear();
-                hg.fillStyle(C.ink, 0.35); hg.fillCircle(0, 3, HR + 1);
-                hg.fillStyle(C.ink, 1); hg.fillCircle(0, 0, HR + 2);
-                hg.fillStyle(st.focused ? C.white : C.keyCap, 1); hg.fillCircle(0, 0, HR);
-                hg.fillStyle(theme.roles.nav.base, 1); hg.fillCircle(0, 0, 4);
-                ring.clear(); ring.lineStyle(3, C.gold, 1); ring.strokeCircle(0, 0, HR + 6);
                 if (valT) valT.setText(Math.round(val * 100) + '%');
                 handle.setScale(st.focused ? 1.12 : 1);
             };
@@ -1535,8 +1896,8 @@ const UI = (() => {
             };
             paint();
             // hit area: the whole track plus the handle
-            const hitH = Math.max(HR * 2 + 8, isTouch() ? theme.touchMinHit : 0);
-            const hitW = w + HR * 2 + 8;
+            const hitH = Math.max(HR * 2 + 6, isTouch() ? theme.touchMinHit : 0);
+            const hitW = w + HR * 2 + 6;
             c.setSize(hitW, hitH);
             c.setInteractive({ useHandCursor: true, draggable: true });
             c._uiCenter = () => { const m = c.getWorldTransformMatrix(); return { x: m.tx, y: m.ty }; };
@@ -1564,13 +1925,16 @@ const UI = (() => {
 
         tabs(x, y, labels, activeIndex, onChange, o) {
             o = o || {};
-            const scene = this.scene, C = theme.color;
+            const scene = this.scene;
             const c = box(scene, x, y);
-            const bg = scene.add.graphics(), ring = scene.add.graphics().setAlpha(0);
-            c.add(bg);
             const texts = labels.map(l => scene.add.text(0, 0, l, textStyle(theme.size.tab, 'light')).setOrigin(0.5));
-            const TW = Math.max(...texts.map(t => t.width)) + 36, H = 38, gap = 6, padX = 5;
+            const TW = even(Math.max(...texts.map(t => t.width)) + 36), H = 38, gap = 6, padX = 5;
             const total = labels.length * TW + (labels.length - 1) * gap + padX * 2;
+            // the pill (lit key plus its focus ring) slides between the tabs
+            const pill = scene.add.container(0, 0), face = scene.add.image(0, -1, 'ui_glow');
+            const ring = scene.add.image(0, -1, paintRing(scene, TW + 7, H + 6, theme.radius.tab + 3)).setAlpha(0);
+            pill.add([ring, face]);
+            c.add([scene.add.image(0, 0, paintWell(scene, even(total), H + 10, 14)), pill]);
             const zones = [];
             let idx = Math.max(0, Math.min(labels.length - 1, activeIndex || 0));
             const st = { focused: false };
@@ -1583,25 +1947,16 @@ const UI = (() => {
                 zones.push(z);
                 c.add(z);
             });
-            c.add(ring);
-            const paint = () => {
-                bg.clear();
-                bg.fillStyle(C.ink, 1); bg.fillRoundedRect(-total / 2 - 2, -H / 2 - 7, total + 4, H + 14, 16);
-                bg.fillStyle(C.panelDark, 1); bg.fillRoundedRect(-total / 2, -H / 2 - 5, total, H + 10, 14);
+            const paint = (slide) => {
+                const rc = roleOf('nav');
+                face.setTexture(paintKeyFace(scene, 'nav', TW, H - 2, theme.radius.tab, rc, st.focused));
                 texts.forEach((t, i) => {
-                    const tx = t.x - TW / 2;
-                    if (i === idx) {
-                        const rc = roleOf('nav');
-                        bg.fillStyle(rc.lip, 1); bg.fillRoundedRect(tx, -H / 2 + 3, TW, H - 2, theme.radius.tab);
-                        bg.fillStyle(st.focused ? rc.light : rc.base, 1); bg.fillRoundedRect(tx, -H / 2, TW, H - 3, theme.radius.tab);
-                        bg.fillStyle(theme.color.white, 0.18); bg.fillRoundedRect(tx + 4, -H / 2 + 2, TW - 8, 10, { tl: 8, tr: 8, bl: 3, br: 3 });
-                        t.setColor(theme.text.white); t.setStroke(rc.ink, 4); t.y = -2;
-                    } else {
-                        t.setColor(theme.text.dim); t.setStroke(theme.text.black, 0); t.y = 0;
-                    }
+                    if (i === idx) { t.setColor(theme.text.white); t.setStroke(rc.ink, 4); t.y = -2; }
+                    else { t.setColor(theme.text.caps); t.setStroke(theme.text.black, 0); t.y = 0; }
                 });
-                const ax = texts[idx].x;
-                ring.clear(); ring.lineStyle(3, C.gold, 1); ring.strokeRoundedRect(ax - TW / 2 - 4, -H / 2 - 4, TW + 8, H + 6, 14);
+                scene.tweens.killTweensOf(pill);
+                if (slide && theme.motion) scene.tweens.add({ targets: pill, x: texts[idx].x, duration: 240, ease: 'Back.easeOut', easeParams: [1.6] });
+                else pill.x = texts[idx].x;
             };
             paint();
             c.setSize(total, H + 10);
@@ -1610,7 +1965,7 @@ const UI = (() => {
             const change = (i, fire) => {
                 i = (i + labels.length) % labels.length;
                 if (i === idx) return;
-                idx = i; paint();
+                idx = i; paint(true);
                 if (fire && onChange) onChange(idx);
             };
             const rec = this._register(c, {
@@ -1618,7 +1973,7 @@ const UI = (() => {
                 onActivate: null,
                 onLeft: () => { change(idx - 1, true); sound('menuClick'); return true; },
                 onRight: () => { change(idx + 1, true); sound('menuClick'); return true; },
-                look: (s, r) => { st.focused = s.focused; paint(); this._pulse(r, ring, s.focused); }
+                look: (s, r) => { const was = st.focused; st.focused = s.focused; if (was !== s.focused) paint(); this._pulse(r, ring, s.focused); }
             });
             zones.forEach((z, i) => {
                 z.on('pointerover', () => { if (this._acceptsPointer()) { this._hoverHidden = false; this.setFocus(rec, { source: 'pointer' }); } });
@@ -1636,47 +1991,36 @@ const UI = (() => {
 
         _buildCard(c, w, h, o, layer) {
             const scene = this.scene, C = theme.color;
-            const bg = scene.add.graphics(), ring = scene.add.graphics().setAlpha(0), badge = scene.add.graphics();
+            w = even(w); h = even(h);
+            const R = Math.min(theme.radius.card, h / 2 - 2);
+            const bg = scene.add.image(0, 0, 'ui_glow'), badge = scene.add.graphics();
+            const ring = scene.add.image(0, 0, paintRing(scene, w + 9, h + 9, R + 4.5)).setAlpha(0);
             const content = scene.add.container(0, 0);
-            c.add([bg, content, badge, ring]);
+            c.add([bg, ring, content, badge]);
+            const parts = [ring, bg, content, badge];
             let state = o.state || 'normal';
             let enabled = o.enabled !== undefined ? o.enabled !== false : state !== 'locked';
             const st = { focused: false, pressed: false };
-            const R = Math.min(theme.radius.card, h / 2 - 2);
             const paint = (bounce) => {
                 const locked = state === 'locked', sel = state === 'selected', owned = state === 'owned';
-                const lift = st.pressed ? 1 : (st.focused && !locked ? -theme.lift : 0);
-                bg.clear();
-                bg.fillStyle(C.ink, 0.35); bg.fillRoundedRect(-w / 2, -h / 2 + 4, w, h, R);
-                bg.fillStyle(sel ? theme.roles.go.lip : C.ink, 1);
-                bg.fillRoundedRect(-w / 2 - 2, -h / 2 - 2 + lift, w + 4, h + 4, R + 2);
-                const fill = locked ? C.cardLocked : (st.focused ? C.cardHi : C.card);
-                bg.fillStyle(sel ? theme.roles.go.base : shade(fill, 0.12), 1);
-                bg.fillRoundedRect(-w / 2, -h / 2 + lift, w, h, R);
-                bg.fillStyle(fill, 1);
-                const inset = sel ? 3 : 0;
-                bg.fillRoundedRect(-w / 2 + inset, -h / 2 + 2 + lift + inset, w - inset * 2, h - 2 - inset * 2, Math.max(2, R - inset));
-                content.y = lift;
-                content.setAlpha(locked ? 0.45 : 1);
+                const lift = st.pressed ? 1.5 : (st.focused && !locked ? -theme.lift : 0);
+                bg.setTexture(paintCard(scene, w, h, R, (locked ? 'locked' : sel ? 'selected' : 'normal') + (st.focused && !locked ? '_hot' : '')));
+                content.setAlpha(locked ? 0.75 : 1);
                 badge.clear();
-                badge.y = lift;
                 const bx = w / 2 - 12, by = -h / 2 + 12;
-                if (sel || owned) {
+                if (sel || owned || locked) {
+                    const bc = sel ? theme.roles.go.base : owned ? C.gold : C.trackOff;
                     badge.fillStyle(C.ink, 1); badge.fillCircle(bx, by, 11);
-                    badge.fillStyle(sel ? theme.roles.go.base : C.gold, 1); badge.fillCircle(bx, by, 9);
-                    drawIcon(badge, 'check', 11, C.white, bx, by);
-                } else if (locked) {
-                    badge.fillStyle(C.ink, 1); badge.fillCircle(bx, by, 11);
-                    badge.fillStyle(C.trackOff, 1); badge.fillCircle(bx, by, 9);
-                    drawIcon(badge, 'lock', 11, C.lockBadge, bx, by + 0.5);
+                    badge.fillStyle(shade(bc, 0.4), 1); badge.fillCircle(bx, by, 9.2);
+                    badge.fillStyle(bc, 1); badge.fillCircle(bx, by + 0.8, 8.4);
+                    if (locked) drawIcon(badge, 'lock', 11, C.lockBadge, bx, by + 0.5);
+                    else drawIcon(badge, 'check', 11, C.white, bx, by);
                 }
-                ring.clear(); ring.y = lift;
-                ring.lineStyle(3, C.gold, 1); ring.strokeRoundedRect(-w / 2 - 5, -h / 2 - 5, w + 10, h + 10, R + 5);
-                if (bounce && theme.motion) {
-                    [content, badge, ring].forEach(t => {
-                        t.y = 1;
-                        scene.tweens.add({ targets: t, y: lift, duration: theme.time.bounce, ease: 'Back.easeOut', easeParams: [3] });
-                    });
+                scene.tweens.killTweensOf(parts);
+                if (!theme.motion) parts.forEach(t => { t.y = lift; });
+                else {
+                    if (bounce) parts.forEach(t => { t.y = 2; });
+                    if (content.y !== lift) scene.tweens.add({ targets: parts, y: lift, duration: theme.time.spring, ease: 'Back.easeOut', easeParams: [bounce ? 4 : 2.4] });
                 }
             };
             if (o.icon) {
@@ -1749,9 +2093,7 @@ const UI = (() => {
             const scene = this.scene, C = theme.color, screen = this;
             const rowH = o.rowHeight || 52, gap = o.gap !== undefined ? o.gap : 8, pad = 8, barW = 8;
             const c = box(scene, x, y);
-            const bg = scene.add.graphics();
-            bg.fillStyle(C.ink, 1); bg.fillRoundedRect(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4, theme.radius.list + 2);
-            bg.fillStyle(C.panelDark, 1); bg.fillRoundedRect(-w / 2, -h / 2, w, h, theme.radius.list);
+            const bg = scene.add.image(0, 0, paintWell(scene, w, h, theme.radius.list));
             const content = scene.add.container(0, 0);
             const bar = scene.add.graphics();
             c.add([bg, content, bar]);
@@ -1791,6 +2133,7 @@ const UI = (() => {
                         const thumb = Math.max(28, th * h / contentH), ty = -h / 2 + pad + (th - thumb) * (scroll / max);
                         bar.fillStyle(theme.color.black, 0.35); bar.fillRoundedRect(bx - barW / 2, -h / 2 + pad, barW, th, barW / 2);
                         bar.fillStyle(C.scrollThumb, 1); bar.fillRoundedRect(bx - barW / 2, ty, barW, thumb, barW / 2);
+                        bar.fillStyle(C.white, 0.4); bar.fillRoundedRect(bx - barW / 2 + 1.5, ty + 3, 2, thumb - 6, 1);
                     }
                 },
                 _sync() {
@@ -1844,7 +2187,7 @@ const UI = (() => {
                 clear() {
                     rows.forEach(card => {
                         const r = card._uiRec;
-                        if (r && r._pulseTween) r._pulseTween.stop();
+                        if (r) dropTweens(r);
                         screen.focusables = screen.focusables.filter(f => f !== r);
                         if (screen.focused === r) screen.focused = null;
                         card.destroy();
@@ -1884,9 +2227,8 @@ const UI = (() => {
         const pos = o.position === 'bottom' ? 'bottom' : 'top';
         const c = scene.add.container(VIEW_W / 2, 0);
         c.wideUI = true;
-        const g = scene.add.graphics();
         const accent = o.accent ? numColor(o.accent) : C.gold;
-        const ic = scene.add.graphics();
+        const ic = makeIcon(scene, o.icon || 'star', 28, o.iconColor !== undefined ? o.iconColor : accent).setPosition(-w / 2 + 38, 0);
         const tx = -w / 2 + 70;
         const title = scene.add.text(tx, 0, o.title || '', textStyle(theme.size.toastTitle, 'gold', { stroke: css(C.ink), strokeThickness: 4 })).setOrigin(0, 0);
         // The key chip is as wide as its text; the body wraps in what is left
@@ -1898,21 +2240,13 @@ const UI = (() => {
         const h = Math.max(70, 18 + title.height + (body ? body.height + 4 : 0) + 16);
         title.y = -h / 2 + 15;
         if (body) body.y = title.y + title.height + 3;
-        g.fillStyle(C.ink, 0.35); g.fillRoundedRect(-w / 2, -h / 2 + 5, w, h, 14);
-        g.fillStyle(C.ink, 1); g.fillRoundedRect(-w / 2 - 3, -h / 2 - 3, w + 6, h + 6, 16);
-        g.fillStyle(C.panelHi, 1); g.fillRoundedRect(-w / 2, -h / 2, w, h, 14);
-        g.fillStyle(C.panel, 1); g.fillRoundedRect(-w / 2, -h / 2 + 2, w, h - 2, 14);
-        g.fillStyle(accent, 1); g.fillRoundedRect(-w / 2, -h / 2, 8, h, { tl: 14, tr: 0, bl: 14, br: 0 });
-        ic.fillStyle(C.ink, 1); ic.fillCircle(-w / 2 + 38, 0, 24);
-        ic.fillStyle(shade(accent, -0.55), 1); ic.fillCircle(-w / 2 + 38, 0, 21);
-        drawIcon(ic, o.icon || 'star', 26, o.iconColor !== undefined ? o.iconColor : accent, -w / 2 + 38, 0);
-        const parts = [g, ic, title];
+        const g = scene.add.image(0, 0, paintToast(scene, w, Math.ceil(h), accent));
+        const halo = scene.add.image(-w / 2 + 38, 0, 'ui_glow').setTint(accent).setBlendMode(Phaser.BlendModes.ADD).setScale(0.62).setAlpha(0.5);
+        const parts = [g, halo, ic, title];
         if (body) parts.push(body);
         if (kt) {
             const kr = theme.radius.keyChip + 1, kx = w / 2 - 18 - kw / 2;
-            const kg = scene.add.graphics();
-            kg.fillStyle(C.keyCapEdge, 1); kg.fillRoundedRect(kx - kw / 2, -12, kw, 26, kr);
-            kg.fillStyle(C.keyCap, 1); kg.fillRoundedRect(kx - kw / 2, -13, kw, 23, kr);
+            const kg = scene.add.image(kx, 0, paintKeyCap(scene, Math.ceil(kw), 25, kr));
             kt.x = kx;
             parts.push(kg, kt);
         }
@@ -1942,7 +2276,18 @@ const UI = (() => {
         };
         if (theme.motion) {
             c.y = offY;
-            scene.tweens.add({ targets: c, y: restY, duration: theme.time.toastIn, ease: 'Back.easeOut', easeParams: [1.4] });
+            c.setScale(0.9);
+            scene.tweens.add({ targets: c, y: restY, scale: 1, duration: theme.time.toastIn, ease: 'Back.easeOut', easeParams: [1.8] });
+            // the medal arrives a beat later and a glint crosses the banner
+            const s0 = ic.scale;
+            ic.setScale(0);
+            scene.tweens.add({ targets: ic, scale: s0, angle: { from: -40, to: 0 }, delay: 180, duration: 420, ease: 'Back.easeOut', easeParams: [3] });
+            if (!quiet()) {
+                const gl = scene.add.image(0, 0, 'ui_sheen').setBlendMode(Phaser.BlendModes.ADD).setDisplaySize(46, h - 6).setAlpha(0);
+                fix(gl); c.addAt(gl, 1);
+                scene.tweens.add({ targets: gl, x: { from: -w / 2 + 34, to: w / 2 - 34 }, delay: 320, duration: 800, ease: 'Sine.easeInOut',
+                    onUpdate: (tw, o2) => o2.setAlpha(Math.sin(tw.progress * Math.PI) * 0.45) });
+            }
         } else c.y = restY;
         const dur = o.duration === undefined ? theme.time.toast : o.duration;
         if (dur > 0) timer = scene.time.delayedCall(dur, () => t.close());
@@ -2083,6 +2428,9 @@ const UI = (() => {
         toast: toast,
         later: later,
         burst: burst,
+        quiet: quiet,
+        shade: shade,
+        paint: paintCentred,
         icon: makeIcon,
         drawIcon: drawIcon,
         isOpen: () => stack.some(s => s.modal),

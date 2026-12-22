@@ -41,6 +41,23 @@ function hdSkyTexture(scene, key, sky) {
             ctx.globalCompositeOperation = 'source-over';
         }
 
+        if (sky.milky) {
+            // A band of dust and faint stars across the night
+            ctx.save();
+            ctx.translate(w * 0.36, h * 0.2); ctx.rotate(-0.42); ctx.globalCompositeOperation = 'lighter';
+            for (let i = 0; i < 60; i++) {
+                const x = (rnd() - 0.5) * w * 1.3, y = (rnd() + rnd() - 1) * 60, r = 30 + rnd() * 80;
+                ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.45);
+                hdSoftDot(ctx, 0, 0, r, sky.milky[i % sky.milky.length], 0.055);
+                ctx.restore();
+            }
+            for (let i = 0; i < 260; i++) {
+                ctx.fillStyle = `rgba(225,235,255,${0.15 + rnd() * 0.4})`;
+                ctx.fillRect((rnd() - 0.5) * w * 1.3, (rnd() + rnd() - 1) * 62, 0.9, 0.9);
+            }
+            ctx.restore();
+        }
+
         if (sky.stars) {
             for (let i = 0; i < sky.stars; i++) {
                 const x = rnd() * w;
@@ -229,6 +246,8 @@ function hdMesaProfile(seed, W, base, amp) {
         }
         x0 += s.w;
     });
+    // Rounding can leave the last column empty, which shows as a spike
+    for (let x = W - 1; x > 0 && !heights[x]; x--) heights[x] = segs[segs.length - 1].level;
     return heights;
 }
 
@@ -265,6 +284,7 @@ function hdMountainTexture(scene, key, opts) {
         const rim = opts.rim ? rgb(opts.rim) : null;
         const snowLit = rgb(0xfbfcff), snowShade = rgb(0xbfcadf);
         const hazeTop = opts.base - opts.amp;
+        const TAU_W = Math.PI * 2 / W;
         const spreadK = opts.spread !== undefined ? opts.spread : 0.75;
         const wrap = x => ((Math.round(x) % W) + W) % W;
         const img = ctx.createImageData(W, H);
@@ -280,6 +300,11 @@ function hdMountainTexture(scene, key, opts) {
                 const grain = Math.sin(x * 0.9 + y * 0.35) * Math.sin(y * 1.3 - x * 0.27) * 0.05;
                 let light = fanned + (0.45 - fanned) * settle + grain;
                 if (opts.strata) light += Math.sin(y * 0.42 + Math.sin(x * 0.013) * 3) * opts.strata;
+                if (opts.profile === 'mesa') {
+                    // Weathered columns down the cliffs under a hard cap
+                    const col = Math.sin(x * TAU_W * 41 + Math.sin(x * TAU_W * 9 + y * 0.03) * 3) * Math.sin(x * TAU_W * 23 + 1);
+                    light += col * 0.07 * Math.max(0, 1 - below / 150) - (below > 9 && below < 13 ? 0.16 : 0) + (below < 9 ? 0.12 : 0);
+                }
                 let r = shade[0] + (lit[0] - shade[0]) * light;
                 let g = shade[1] + (lit[1] - shade[1]) * light;
                 let b = shade[2] + (lit[2] - shade[2]) * light;
@@ -306,7 +331,7 @@ function hdMountainTexture(scene, key, opts) {
             }
         }
         ctx.putImageData(img, 0, 0);
-    });
+    }, 1);   // written pixel by pixel, so painted at its own size
 }
 
 // ========================
@@ -332,6 +357,14 @@ function hdCanopy(ctx, x, y, r, lit, shade, rnd) {
         ctx.beginPath();
         ctx.arc(x + Math.cos(a) * d, y + Math.sin(a) * d, cr, 0, Math.PI * 2);
         ctx.fill();
+    }
+    // Leaves: a ragged rim, dark dabs below and bright ones towards the light
+    const leaf = Math.max(0.9, Math.min(3, r * 0.09));
+    for (let i = 0; i < Math.min(90, r * 3); i++) {
+        const a = rnd() * Math.PI * 2, d = r * (i % 3 ? Math.sqrt(rnd()) : 0.96 + rnd() * 0.12);
+        const lx = Math.cos(a) * d, ly = Math.sin(a) * d, k = (lx * 0.5 - ly * 0.75) / r * 0.5 + 0.5 + (rnd() - 0.5) * 0.35;
+        ctx.fillStyle = hdHex(k > 0.72 ? hdMix(lit, 0xffffff, 0.16) : hdMix(shade, lit, Math.max(0, k)));
+        ctx.beginPath(); ctx.ellipse(x + lx, y + ly, leaf * (1 + rnd() * 0.6), leaf * 0.6, rnd() * Math.PI, 0, Math.PI * 2); ctx.fill();
     }
 }
 
@@ -359,13 +392,62 @@ function hdTrunk(ctx, x, groundY, size, trunkH, trunk) {
     ctx.fill();
 }
 
+// Five kinds, each a little different in tone, so a wood never repeats itself
 function hdTree(ctx, x, groundY, size, lit, shade, trunk, rnd) {
-    const trunkH = size * 0.9;
+    const kind = Math.floor(rnd() * 5), tone = rnd();
+    size = Math.min(size, (groundY - 5) / 2);     // no crown cut off by the texture's top
+    const warm = tone < 0.3 ? 0xd8c050 : 0x2a7a5a, mix = tone < 0.3 ? 0.22 : tone * 0.28;
+    lit = hdMix(lit, warm, mix); shade = hdMix(shade, warm, mix * 0.5);
+    if (kind === 1) {           // poplar: tall and slim
+        hdTrunk(ctx, x, groundY, size * 0.7, size * 0.6, trunk);
+        const h = size * 1.75, y0 = groundY - size * 0.25, g = ctx.createLinearGradient(x - size * 0.3, 0, x + size * 0.32, 0);
+        g.addColorStop(0, hdHex(shade)); g.addColorStop(1, hdHex(hdMix(shade, lit, 0.8)));
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(x, y0 - h); ctx.bezierCurveTo(x + size * 0.36, y0 - h * 0.6, x + size * 0.36, y0, x, y0); ctx.bezierCurveTo(x - size * 0.36, y0, x - size * 0.36, y0 - h * 0.6, x, y0 - h); ctx.fill();
+        for (let i = 0; i < 190; i++) {     // upswept leaves all the way up
+            const v = rnd(), hw = size * 0.29 * Math.pow(Math.sin(Math.pow(1 - v, 0.65) * Math.PI), 0.7), u = rnd() * 2.1 - 1.05;
+            ctx.fillStyle = hdHex(hdMix(shade, u > 0.35 && rnd() < 0.4 ? hdMix(lit, 0xffffff, 0.12) : lit, Math.max(0, Math.min(1, u * 0.45 + 0.5 + (rnd() - 0.5) * 0.4))));
+            ctx.beginPath(); ctx.ellipse(x + u * hw, y0 - v * h, size * 0.022, size * 0.06, u * 0.5, 0, Math.PI * 2); ctx.fill();
+        }
+        return;
+    }
+    if (kind === 2) {           // pine: ragged tiers
+        hdTrunk(ctx, x, groundY, size * 0.7, size * 0.5, trunk);
+        for (let i = 0; i < 5; i++) {
+            const y = groundY - size * (0.3 + i * 0.3), hw = size * (0.5 - i * 0.085), top = y - size * 0.5;
+            const g = ctx.createLinearGradient(x - hw, 0, x + hw, 0);
+            g.addColorStop(0, hdHex(hdMix(shade, 0x0c3030, 0.4))); g.addColorStop(1, hdHex(hdMix(lit, 0x2a6a4a, 0.45)));
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.moveTo(x, top);
+            ctx.quadraticCurveTo(x + hw * 0.3, y - size * 0.12, x + hw, y);
+            for (let k = 1; k <= 6; k++) ctx.lineTo(x + hw - k * hw / 3, y + (k % 2 ? size * 0.05 : -size * 0.01));
+            ctx.quadraticCurveTo(x - hw * 0.3, y - size * 0.12, x, top);
+            ctx.fill();
+        }
+        return;
+    }
+    if (kind === 3) {           // oak: low, wide crown on forked limbs
+        const h = size * 0.62;
+        hdTrunk(ctx, x, groundY, size * 1.5, h, trunk);
+        ctx.strokeStyle = hdHex(hdMix(trunk, 0x000000, 0.2)); ctx.lineWidth = size * 0.07; ctx.lineCap = 'round';
+        [-1, 1].forEach(d => { ctx.beginPath(); ctx.moveTo(x, groundY - h * 0.7); ctx.quadraticCurveTo(x + d * size * 0.15, groundY - h, x + d * size * 0.42, groundY - h * 1.2); ctx.stroke(); });
+        [[-0.55, 0.1, 0.32], [0.56, 0.08, 0.3], [-0.24, -0.1, 0.42], [0.28, -0.12, 0.4], [0, -0.26, 0.4]].forEach(c => hdCanopy(ctx, x + c[0] * size, groundY - h - size * 0.2 + c[1] * size, c[2] * size, lit, shade, rnd));
+        return;
+    }
+    if (kind === 4) {           // birch: pale trunk, airy crown
+        const h = size * 1.15, top = groundY - h;
+        ctx.strokeStyle = hdHex(hdMix(0xe8e4d8, shade, 0.25)); ctx.lineWidth = Math.max(1.5, size * 0.07); ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(x, groundY); ctx.quadraticCurveTo(x + size * 0.1, groundY - h * 0.5, x, top); ctx.stroke();
+        ctx.fillStyle = 'rgba(50,44,40,0.6)';
+        for (let k = 1; k < 6; k++) ctx.fillRect(x + size * 0.02, groundY - k * h / 7, size * 0.06, 1);
+        [[-0.22, 0.12, 0.25], [0.26, 0.05, 0.24], [-0.12, -0.22, 0.27], [0.16, -0.3, 0.23], [0, -0.5, 0.19]].forEach(c => hdCanopy(ctx, x + c[0] * size, top + c[1] * size, c[2] * size, hdMix(lit, 0xe8e070, 0.2), shade, rnd));
+        return;
+    }
+    const trunkH = size * (0.75 + rnd() * 0.35), cy = groundY - trunkH - size * 0.25, lean = (rnd() - 0.5) * size * 0.2;
     hdTrunk(ctx, x, groundY, size, trunkH, trunk);
-    const cy = groundY - trunkH - size * 0.25;
-    hdCanopy(ctx, x - size * 0.28, cy + size * 0.12, size * 0.38, lit, shade, rnd);
-    hdCanopy(ctx, x + size * 0.3, cy + size * 0.1, size * 0.36, lit, shade, rnd);
-    hdCanopy(ctx, x, cy - size * 0.12, size * 0.46, lit, shade, rnd);
+    hdCanopy(ctx, x - size * 0.28 + lean, cy + size * 0.12, size * (0.32 + rnd() * 0.1), lit, shade, rnd);
+    hdCanopy(ctx, x + size * 0.3 + lean, cy + size * 0.1, size * (0.3 + rnd() * 0.1), lit, shade, rnd);
+    hdCanopy(ctx, x + lean, cy - size * 0.12, size * (0.42 + rnd() * 0.08), lit, shade, rnd);
 }
 
 // Bare, gnarled tree for dusk and night worlds
@@ -464,8 +546,9 @@ function hdHillsTexture(scene, key, opts) {
         const dir = opts.lightDir || 1;
         for (let x = 0; x < W; x++) {
             const y = heights[x];
-            const slope = (heights[(x + 4) % W] - heights[(x - 4 + W) % W]) / 8;
-            const light = Math.max(0, Math.min(1, 0.5 + slope * 2.2 * dir));
+            // Over a wide span, so small bumps do not turn into upright stripes
+            const slope = (heights[(x + 34) % W] - heights[(x - 34 + W) % W]) / 68;
+            const light = Math.max(0, Math.min(1, 0.55 + slope * 1.7 * dir));
             const g = ctx.createLinearGradient(0, y, 0, H);
             g.addColorStop(0, hdHex(hdMix(opts.shade, opts.lit, light)));
             g.addColorStop(1, hdHex(opts.deep));
@@ -474,6 +557,17 @@ function hdHillsTexture(scene, key, opts) {
             ctx.fillRect(x, y, 2, H - y);
         }
         const at = x => heights[((Math.floor(x) % W) + W) % W];
+        // Rolling folds lower down the slope
+        ctx.globalCompositeOperation = 'source-atop';
+        for (let i = 0; i < 26; i++) {
+            const x = rnd() * W, y = at(x) + 14 + rnd() * (H - at(x)), r = 50 + rnd() * 90, c = i % 2 ? opts.lit : opts.deep;
+            hdWrap(W, off => {
+                ctx.save(); ctx.translate(x + off, y); ctx.scale(1, 0.22);
+                hdSoftDot(ctx, 0, 0, r, c, i % 2 ? 0.45 : 0.5);
+                ctx.restore();
+            });
+        }
+        ctx.globalCompositeOperation = 'source-over';
         (opts.deco || []).forEach(d => {
             const step = d.spacing;
             for (let x = d.offset || 10; x < W; x += step[0] + rnd() * (step[1] - step[0])) {
@@ -641,7 +735,7 @@ function hdCastleTexture(scene, key, opts) {
                 }
                 if (rimC) {
                     ctx.fillStyle = rimC;
-                    ctx.fillRect(tx + tw - 2, H - th, 2, th);
+                    ctx.fillRect(tx + tw - 2, H - th, 2, Math.max(0, th - opts.wallH));
                 }
                 wins.forEach(([wx, wy, lit]) => drawWindow(wx - x + tx, wy, 6, 10, lit));
             });
@@ -688,30 +782,33 @@ function hdCaveWallTexture(scene, key, opts) {
         const f = Math.PI * 2 / W;
         hdPaintPixels(ctx, W, H, 2, (x, y) => {
             const n = hdRockNoise(x, y, W) * 0.5 + 0.5;
-            const cracks = Math.abs(Math.sin(x * f * 5 + Math.sin(y * 0.02) * 3)) < 0.03 ? -0.25 : 0;
+            const seam = Math.abs(Math.sin(x * f * 4 + Math.sin(y * 0.017 + x * f * 3) * 2.2 + n * 3));
+            const cracks = -0.22 * Math.max(0, 1 - seam / 0.09);
             const t = Math.max(0, Math.min(1, n * 0.8 + cracks));
             return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 255];
         });
         const rnd = hdRandom(opts.seed);
-        ctx.globalCompositeOperation = 'lighter';
-        for (let i = 0; i < 14; i++) {
-            const x = rnd() * W, y = 60 + rnd() * (H - 160);
-            const c = opts.crystals[i % opts.crystals.length];
+        // Boulders bulging from the wall, lit from above
+        for (let i = 0; i < 34; i++) {
+            const x = rnd() * W, y = rnd() * H, r = 30 + rnd() * 70;
             hdWrap(W, off => {
-                ctx.strokeStyle = hdRgba(c, 0.35);
-                ctx.lineWidth = 1.5;
-                ctx.beginPath();
-                ctx.moveTo(x + off, y);
-                let px = x + off, py = y;
-                for (let k = 0; k < 6; k++) {
-                    px += (rnd() - 0.3) * 30; py += (rnd() - 0.5) * 22;
-                    ctx.lineTo(px, py);
-                }
-                ctx.stroke();
-                hdSoftDot(ctx, x + off, y, 26, c, 0.18);
+                ctx.save(); ctx.translate(x + off, y); ctx.scale(1, 0.62);
+                hdSoftDot(ctx, 0, -r * 0.25, r, opts.light, 0.3);
+                hdSoftDot(ctx, r * 0.1, r * 0.55, r * 0.9, 0x02040a, 0.5);
+                ctx.restore();
             });
         }
-        ctx.globalCompositeOperation = 'source-over';
+        // Crystals grown into the rock, each with its own halo
+        for (let i = 0; i < 17; i++) {
+            const x = rnd() * W, y = 70 + rnd() * (H - 210), size = 7 + rnd() * 13;
+            const c = opts.crystals[i % opts.crystals.length], dir = rnd() < 0.65 ? 1 : -1, seed = Math.floor(rnd() * 1e6);
+            hdWrap(W, off => {
+                hdSoftDot(ctx, x + off, y, size * 5, c, 0.13);
+                ctx.globalAlpha = 0.62;
+                hdCrystalCluster(ctx, x + off, y, size, c, dir, hdRandom(seed));
+                ctx.globalAlpha = 1;
+            });
+        }
     });
 }
 
@@ -727,7 +824,7 @@ function hdSpikeBandTexture(scene, key, opts) {
         ctx.beginPath();
         ctx.moveTo(0, base);
         for (let x = 0; x <= W; x += 8) {
-            const rim = opts.rim * (0.6 + 0.4 * Math.sin(x * 0.02 + opts.seed) * Math.sin(x * 0.007));
+            const rim = opts.rim * (0.6 + 0.4 * Math.sin(x / W * Math.PI * 6 + opts.seed) * Math.sin(x / W * Math.PI * 2));
             ctx.lineTo(x, up ? H - rim : rim);
         }
         ctx.lineTo(W, base);
@@ -999,20 +1096,28 @@ function hdCloudBankTexture(scene, key, opts) {
     const W = 1024, H = opts.h;
     return hdTexture(scene, key, W, H, (ctx) => {
         const rnd = hdRandom(opts.seed);
-        for (let x = -20; x < W + 20; x += opts.step[0] + rnd() * (opts.step[1] - opts.step[0])) {
-            const r = opts.r[0] + rnd() * (opts.r[1] - opts.r[0]);
-            const y = opts.top + rnd() * opts.jitter + r * 0.6;
-            hdWrap(W, off => {
-                const g = ctx.createRadialGradient(x + off + r * 0.3, y - r * 0.4, 0, x + off, y, r);
-                g.addColorStop(0, opts.lit);
-                g.addColorStop(0.7, opts.mid);
-                g.addColorStop(1, opts.shade);
+        // Three ranks of billows, each shaded as one mass: lit crowns that sink
+        // into the blue, instead of a wall of outlined circles
+        for (let rank = 0; rank < 3; rank++) {
+            const y0 = opts.top + rank * opts.r[1] * 0.75, puffs = [];
+            for (let x = 0; x < W; x += opts.step[0] * 1.2 + rnd() * opts.step[1]) puffs.push([x, opts.r[0] + rnd() * (opts.r[1] - opts.r[0]), rnd() * opts.jitter]);
+            puffs.forEach(([x, r, j]) => hdWrap(W, off => {
+                const y = y0 + j + r * 0.6;
+                const g = ctx.createLinearGradient(0, y - r, 0, y + r * 0.9);
+                g.addColorStop(0, opts.lit); g.addColorStop(0.35, opts.mid); g.addColorStop(1, opts.shade);
                 ctx.fillStyle = g;
                 ctx.beginPath(); ctx.arc(x + off, y, r, 0, Math.PI * 2); ctx.fill();
-            });
+                hdSoftDot(ctx, x + off + r * 0.3, y - r * 0.45, r * 0.55, 0xffffff, 0.75);
+            }));
+            const sink = ctx.createLinearGradient(0, y0 + opts.r[0], 0, y0 + opts.r[1] * 2);
+            sink.addColorStop(0, 'rgba(255,255,255,0)'); sink.addColorStop(1, opts.depthTint);
+            ctx.globalCompositeOperation = 'source-atop';
+            ctx.fillStyle = sink; ctx.fillRect(0, 0, W, H);
+            ctx.globalCompositeOperation = 'source-over';
         }
-        ctx.fillStyle = opts.mid;
-        ctx.fillRect(0, opts.top + opts.r[1], W, H);
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.fillStyle = opts.shade;
+        ctx.fillRect(0, opts.top + opts.r[1] * 1.5, W, H);
         ctx.globalCompositeOperation = 'source-atop';
         const g = ctx.createLinearGradient(0, opts.top, 0, H);
         g.addColorStop(0, 'rgba(255,255,255,0)');
@@ -1049,6 +1154,183 @@ function hdIslandTexture(scene, key) {
         ctx.fillStyle = wf;
         ctx.fillRect(118, 48, 4, 72);
     }, 1.3);
+}
+
+// ========================
+// Landmarks
+// ========================
+// Single props that stand between two parallax layers. Each is a recipe for
+// the 'art' prop kind in hdlook.js: size, painter, and optionally a turning
+// part (spin) or a glow, both placed from the foot of the prop.
+
+function hdPropTexture(scene, art) {
+    return hdTexture(scene, art.key, art.w, art.h, (ctx, w, h) => art.paint(ctx, w, h, hdRandom(art.w * 7 + art.h)), art.blur);
+}
+
+function hdSideLit(ctx, x0, x1, dark, light) {
+    const g = ctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, hdHex(dark)); g.addColorStop(0.7, hdHex(light)); g.addColorStop(1, hdHex(hdMix(light, 0xffffff, 0.12)));
+    return g;
+}
+
+const HD_PROPS = {
+    windmill: () => ({
+        key: 'hd_prop_windmill', w: 90, h: 130, blur: 1.2,
+        paint(ctx, w, h) {
+            ctx.fillStyle = hdSideLit(ctx, 28, 62, 0xa89a88, 0xf0e8d8);
+            ctx.beginPath(); ctx.moveTo(27, h); ctx.lineTo(34, 44); ctx.lineTo(56, 44); ctx.lineTo(63, h); ctx.fill();
+            ctx.fillStyle = hdSideLit(ctx, 30, 60, 0x8a3a2c, 0xd06a48);
+            ctx.beginPath(); ctx.moveTo(29, 46); ctx.quadraticCurveTo(33, 24, 45, 22); ctx.quadraticCurveTo(57, 24, 61, 46); ctx.fill();
+            ctx.fillStyle = '#4a4038'; ctx.fillRect(41, 60, 8, 10); ctx.fillRect(40, 86, 8, 10);
+            ctx.beginPath(); ctx.moveTo(38, h); ctx.lineTo(38, h - 16); ctx.arc(45, h - 16, 7, Math.PI, 0); ctx.lineTo(52, h); ctx.fill();
+            ctx.fillStyle = 'rgba(120,150,100,0.35)'; ctx.fillRect(26, h - 12, 38, 12);
+        },
+        spin: {
+            key: 'hd_prop_sails', w: 110, h: 110, dx: 0, dy: -92, ms: 14000, blur: 1.2,
+            paint(ctx) {
+                ctx.translate(55, 55);
+                for (let i = 0; i < 4; i++) {
+                    ctx.rotate(Math.PI / 2);
+                    ctx.fillStyle = '#6a5444'; ctx.fillRect(-1.2, -52, 2.4, 52);
+                    ctx.fillStyle = 'rgba(248,240,222,0.92)'; ctx.fillRect(1.6, -50, 12, 38);
+                    ctx.strokeStyle = 'rgba(120,96,76,0.7)'; ctx.lineWidth = 0.9;
+                    for (let k = 0; k < 6; k++) { ctx.beginPath(); ctx.moveTo(1.6, -49 + k * 7.4); ctx.lineTo(13.6, -49 + k * 7.4); ctx.stroke(); }
+                    ctx.beginPath(); ctx.moveTo(7.6, -50); ctx.lineTo(7.6, -12); ctx.stroke();
+                }
+                ctx.fillStyle = '#4a3a30'; ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
+            }
+        }
+    }),
+    balloon: (name, a, b) => ({
+        key: 'hd_prop_balloon_' + name, w: 70, h: 100, blur: 1.2,
+        paint(ctx, w) {
+            const cx = w / 2;
+            for (let i = 0; i < 6; i++) {
+                const u0 = i / 6 * 2 - 1, u1 = (i + 1) / 6 * 2 - 1;
+                ctx.fillStyle = hdHex(hdMix(i % 2 ? a : b, 0x2a1a50, 0.3 * (1 - (i + 1) / 6)));
+                ctx.beginPath(); ctx.moveTo(cx, 4); ctx.bezierCurveTo(cx + u0 * 42, 6, cx + u0 * 42, 48, cx + u0 * 7, 72); ctx.lineTo(cx + u1 * 7, 72); ctx.bezierCurveTo(cx + u1 * 42, 48, cx + u1 * 42, 6, cx, 4); ctx.fill();
+            }
+            hdSoftDot(ctx, cx + 12, 22, 15, 0xffffff, 0.45);
+            ctx.strokeStyle = 'rgba(70,50,40,0.8)'; ctx.lineWidth = 0.8;
+            [-6, 6].forEach(d => { ctx.beginPath(); ctx.moveTo(cx + d, 72); ctx.lineTo(cx + d * 0.8, 84); ctx.stroke(); });
+            ctx.fillStyle = hdSideLit(ctx, cx - 6, cx + 6, 0x6a4626, 0xb8844c); ctx.fillRect(cx - 6, 84, 12, 10);
+        }
+    }),
+    arch: (name, lit, shade) => ({
+        key: 'hd_prop_arch_' + name, w: 260, h: 190, blur: 1.2,
+        paint(ctx, w, h, rnd) {
+            const g = ctx.createLinearGradient(0, 0, w, 0);
+            g.addColorStop(0, hdHex(shade)); g.addColorStop(0.55, hdHex(hdMix(shade, lit, 0.6))); g.addColorStop(1, hdHex(lit));
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.moveTo(4, h); ctx.quadraticCurveTo(18, 70, 34, 40); ctx.quadraticCurveTo(60, 8, 120, 14); ctx.quadraticCurveTo(196, 6, 222, 44); ctx.quadraticCurveTo(240, 90, 256, h);
+            ctx.lineTo(196, h); ctx.quadraticCurveTo(206, 96, 172, 66); ctx.quadraticCurveTo(128, 40, 92, 72); ctx.quadraticCurveTo(64, 104, 72, h); ctx.closePath(); ctx.fill();
+            ctx.save(); ctx.clip();
+            for (let y = 16; y < h; y += 9) {
+                ctx.fillStyle = (y / 9 | 0) % 2 ? 'rgba(255,235,205,0.10)' : 'rgba(40,10,10,0.10)';
+                ctx.beginPath(); ctx.moveTo(0, y); for (let x = 0; x <= w; x += 10) ctx.lineTo(x, y + Math.sin(x * 0.05 + y) * 3); ctx.lineTo(w, y + 6); ctx.lineTo(0, y + 6); ctx.fill();
+            }
+            for (let i = 0; i < 26; i++) { const x = rnd() * w; ctx.fillStyle = 'rgba(30,8,8,0.10)'; ctx.fillRect(x, 20 + rnd() * 80, 2 + rnd() * 3, 40 + rnd() * 80); }
+            ctx.restore();
+        }
+    }),
+    camp: () => ({
+        key: 'hd_prop_camp', w: 120, h: 56,
+        glow: { dx: 26, dy: -6, size: 1.1, color: 0xff9a3a, alpha: 0.75, power: 0.7, ms: 220 },
+        paint(ctx, w, h) {
+            ctx.fillStyle = hdSideLit(ctx, 12, 64, 0x2a2438, 0x7a5a58);
+            ctx.beginPath(); ctx.moveTo(8, h); ctx.lineTo(36, 10); ctx.lineTo(66, h); ctx.fill();
+            ctx.fillStyle = '#140f1c'; ctx.beginPath(); ctx.moveTo(32, h); ctx.lineTo(38, 20); ctx.lineTo(50, h); ctx.fill();
+            ctx.strokeStyle = '#3a3040'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(33, 4); ctx.lineTo(38, 14); ctx.moveTo(40, 4); ctx.lineTo(35, 14); ctx.stroke();
+            ctx.strokeStyle = '#3a2418'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(78, h - 1); ctx.lineTo(94, h - 5); ctx.moveTo(94, h - 1); ctx.lineTo(78, h - 5); ctx.stroke();
+            hdFlame(ctx, 86, h - 4, 15);
+        }
+    }),
+    brazier: () => ({
+        key: 'hd_prop_brazier', w: 50, h: 90,
+        glow: { dx: 0, dy: -72, size: 1, color: 0xff8a2a, alpha: 0.7, power: 0.6, ms: 180 },
+        paint(ctx, w, h) {
+            const g = hdSideLit(ctx, 14, 36, 0x1a0c10, 0x5a2c22);
+            ctx.fillStyle = g;
+            ctx.beginPath(); ctx.moveTo(10, 30); ctx.lineTo(40, 30); ctx.lineTo(33, 42); ctx.lineTo(17, 42); ctx.fill();
+            ctx.fillRect(22, 42, 6, h - 50); ctx.beginPath(); ctx.moveTo(12, h); ctx.lineTo(20, h - 10); ctx.lineTo(30, h - 10); ctx.lineTo(38, h); ctx.fill();
+            hdFlame(ctx, 25, 31, 24);
+        }
+    }),
+    ruin: () => ({
+        key: 'hd_prop_ruin', w: 210, h: 200, blur: 1.2,
+        glow: { dx: 0, dy: -86, size: 0.75, color: 0xd8ff7a, alpha: 0.4, power: 0.35, ms: 2600 },
+        paint(ctx, w, h, rnd) {
+            // A stepped temple with a carved face, half swallowed by moss
+            for (let i = 0; i < 5; i++) {
+                const y = h - (i + 1) * 30, hw = 98 - i * 15;
+                ctx.fillStyle = hdSideLit(ctx, w / 2 - hw, w / 2 + hw, 0x1e3a28, 0x5a8260);
+                ctx.fillRect(w / 2 - hw, y, hw * 2, 30);
+                ctx.fillStyle = 'rgba(200,240,170,0.3)'; ctx.fillRect(w / 2 - hw, y, hw * 2, 2);
+                ctx.fillStyle = 'rgba(4,18,8,0.35)'; ctx.fillRect(w / 2 - hw, y + 26, hw * 2, 4);
+                for (let x = w / 2 - hw + 12; x < w / 2 + hw - 6; x += 22 + rnd() * 8) ctx.fillRect(x, y + 3, 1.5, 24);
+            }
+            ctx.fillStyle = '#46704e'; ctx.fillRect(w / 2 - 30, h - 176, 60, 28);
+            ctx.fillStyle = 'rgba(4,16,8,0.7)'; ctx.fillRect(w / 2 - 32, h - 108, 64, 46);
+            ctx.fillStyle = hdSideLit(ctx, w / 2 - 26, w / 2 + 26, 0x2e5238, 0x7aa476);
+            ctx.beginPath(); ctx.moveTo(w / 2 - 26, h - 108); ctx.lineTo(w / 2 + 26, h - 108); ctx.lineTo(w / 2 + 22, h - 64); ctx.lineTo(w / 2 - 22, h - 64); ctx.fill();
+            ctx.fillStyle = '#e8ff9a'; [-11, 11].forEach(d => { ctx.fillRect(w / 2 + d - 5, h - 94, 10, 6); });
+            ctx.fillStyle = '#122a18'; ctx.fillRect(w / 2 - 12, h - 76, 24, 5); ctx.fillRect(w / 2 - 2, h - 88, 4, 8);
+            for (let i = 0; i < 5; i++) {      // moss and ferns along every step
+                const hw = 98 - i * 15;
+                for (let k = 0; k < 9 - i; k++) {
+                    const u = rnd() * 2 - 1;
+                    if (Math.abs(u) * hw < 36 && i > 0 && i < 4) continue;
+                    hdBush(ctx, w / 2 + u * hw * 0.92, h - i * 30 + 1, 3 + rnd() * 6, 0x5a9a4c, 0x1f4a26, rnd);
+                }
+            }
+            ctx.strokeStyle = '#2f6a34'; ctx.lineWidth = 1.6;
+            for (let i = 0; i < 9; i++) { const i2 = 1 + Math.floor(rnd() * 4), x = w / 2 + (rnd() < 0.5 ? -1 : 1) * (98 - i2 * 15) * (0.6 + rnd() * 0.35), y = h - i2 * 30; ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 6, y + 20, x - 2, y + 40); ctx.stroke(); }
+        }
+    }),
+    geode: (name, c) => ({
+        key: 'hd_prop_geode_' + name, w: 130, h: 130,
+        glow: { dx: 0, dy: -46, size: 1.3, color: c, alpha: 0.42, power: 0.55, ms: 2400 },
+        paint(ctx, w, h, rnd) {
+            // A few slim crystals leaning every which way, tallest last
+            [[-0.72, 0.42, 6], [0.8, 0.46, 7], [-0.42, 0.66, 8], [0.52, 0.72, 8], [0.2, 0.55, 6], [-0.12, 1, 11], [0.3, 0.38, 9], [-0.3, 0.34, 8]].forEach(([a, k, bw], i) => {
+                const len = (h - 14) * k * (0.92 + rnd() * 0.08);
+                ctx.save(); ctx.translate(w / 2 + a * 44, h); ctx.rotate(a * 0.62);
+                [[-1, 0x0a1a3a, 0.5], [1, 0xffffff, 0.12]].forEach(([d, m, q]) => {
+                    const g = ctx.createLinearGradient(0, 0, 0, -len);
+                    g.addColorStop(0, hdHex(hdMix(c, 0x060c1c, 0.88))); g.addColorStop(0.5, hdHex(hdMix(hdMix(c, m, q), 0x0a1430, 0.45))); g.addColorStop(1, hdHex(hdMix(c, m, q)));
+                    ctx.fillStyle = g;
+                    ctx.beginPath(); ctx.moveTo(d > 0 ? -1 : 1, 0); ctx.lineTo(d * bw * 0.8, 0); ctx.lineTo(d * bw, -len + bw * 1.7); ctx.lineTo(i % 2 ? 2 : -2, -len); ctx.fill();
+                });
+                ctx.strokeStyle = hdRgba(hdMix(c, 0xffffff, 0.6), 0.7); ctx.lineWidth = 0.8;
+                ctx.beginPath(); ctx.moveTo(0, -len * 0.3); ctx.lineTo(i % 2 ? 2 : -2, -len); ctx.lineTo(bw, -len + bw * 1.7); ctx.stroke();
+                ctx.restore();
+            });
+            for (let i = 0; i < 7; i++) hdRock(ctx, 12 + i * 18, h + 3, 9 + rnd() * 9, 0x1c2a40, 0x080c16);
+        }
+    }),
+    furnace: () => ({
+        key: 'hd_prop_furnace', w: 150, h: 180, blur: 1.2,
+        glow: { dx: 0, dy: -44, size: 1.5, color: 0xff7a2a, alpha: 0.62, power: 0.8, ms: 420 },
+        paint(ctx, w, h, rnd) {
+            ctx.fillStyle = hdSideLit(ctx, 20, 130, 0x141a22, 0x3c4856);
+            ctx.beginPath(); ctx.moveTo(18, h); ctx.lineTo(18, 74); ctx.quadraticCurveTo(75, 34, 132, 74); ctx.lineTo(132, h); ctx.fill();
+            ctx.fillRect(56, 0, 22, 60); ctx.fillRect(52, 0, 30, 6); ctx.fillRect(92, 18, 12, 44);
+            ctx.fillStyle = 'rgba(0,0,0,0.45)'; for (let y = 78; y < h; y += 20) ctx.fillRect(18, y, 114, 2);
+            ctx.fillStyle = 'rgba(210,225,240,0.35)'; for (let y = 84; y < h; y += 20) for (let x = 24; x < 130; x += 14) ctx.fillRect(x, y, 2, 2);
+            const f = ctx.createRadialGradient(75, h - 26, 2, 75, h - 34, 44);
+            f.addColorStop(0, '#fff2b8'); f.addColorStop(0.35, '#ffb040'); f.addColorStop(0.75, '#e0501a'); f.addColorStop(1, '#6a1c0c');
+            ctx.fillStyle = f; ctx.beginPath(); ctx.moveTo(45, h - 8); ctx.lineTo(45, h - 44); ctx.arc(75, h - 44, 30, Math.PI, 0); ctx.lineTo(105, h - 8); ctx.fill();
+            for (let i = 0; i < 4; i++) hdFlame(ctx, 54 + i * 14, h - 8, 26 + rnd() * 16);
+            ctx.fillStyle = '#10151c'; for (let x = 52; x < 104; x += 11) ctx.fillRect(x, h - 74, 3, 66); ctx.fillRect(40, h - 10, 70, 10);
+        }
+    })
+};
+
+function hdFlame(ctx, x, y, s) {
+    [['#e8401a', 1, 1], ['#ff9a2a', 0.7, 0.75], ['#fff0a8', 0.36, 0.45]].forEach(([c, k, kh]) => {
+        ctx.fillStyle = c;
+        ctx.beginPath(); ctx.moveTo(x - s * 0.36 * k, y); ctx.quadraticCurveTo(x - s * 0.46 * k, y - s * 0.5 * kh, x + s * 0.04, y - s * kh); ctx.quadraticCurveTo(x + s * 0.5 * k, y - s * 0.45 * kh, x + s * 0.36 * k, y); ctx.fill();
+    });
 }
 
 // ========================
@@ -1113,8 +1395,9 @@ function hdGroundTexture(scene, key, gp) {
                 const y = top + 12 + rnd() * (H - top - 14);
                 const rx = 1.5 + rnd() * 3.5;
                 const ry = rx * (0.55 + rnd() * 0.3);
+                const tone = rnd();
                 hdWrap(W, off => {
-                    ctx.fillStyle = hdHex(hdMix(gp.pebbles[0], gp.pebbles[1], rnd()));
+                    ctx.fillStyle = hdHex(hdMix(gp.pebbles[0], gp.pebbles[1], tone));
                     ctx.beginPath();
                     ctx.ellipse(x + off, y, rx, ry, 0, 0, Math.PI * 2);
                     ctx.fill();
@@ -1150,7 +1433,7 @@ function hdGroundTexture(scene, key, gp) {
             ctx.lineTo(W, top - 2);
             ctx.lineTo(W, top + 6);
             for (let x = W; x >= 0; x -= 6) {
-                ctx.lineTo(x, top + 5 + Math.abs(Math.sin(x * 0.37) * Math.sin(x * 0.11)) * 6);
+                ctx.lineTo(x, top + 5 + Math.abs(Math.sin(x / W * Math.PI * 60) * Math.sin(x / W * Math.PI * 18)) * 6);
             }
             ctx.closePath();
             ctx.fill();
@@ -1180,9 +1463,9 @@ function hdGroundTexture(scene, key, gp) {
             ctx.fillStyle = sand;
             ctx.beginPath();
             ctx.moveTo(0, top - 1);
-            for (let x = 0; x <= W; x += 8) ctx.lineTo(x, top - 1 - Math.sin(x * 0.049) * 0.8);
+            for (let x = 0; x <= W; x += 8) ctx.lineTo(x, top - 1 - Math.sin(x / W * Math.PI * 8) * 0.8);
             ctx.lineTo(W, top + 8);
-            for (let x = W; x >= 0; x -= 8) ctx.lineTo(x, top + 8 + Math.sin(x * 0.07) * 2);
+            for (let x = W; x >= 0; x -= 8) ctx.lineTo(x, top + 8 + Math.sin(x / W * Math.PI * 12) * 2);
             ctx.closePath();
             ctx.fill();
             // Wind ripples
@@ -1200,7 +1483,7 @@ function hdGroundTexture(scene, key, gp) {
             ctx.fillStyle = gp.surface[0];
             ctx.beginPath();
             ctx.moveTo(0, top + 6);
-            for (let x = 0; x <= W; x += 6) ctx.lineTo(x, top - 1 - Math.abs(Math.sin(x * 0.13) * Math.sin(x * 0.041)) * 3);
+            for (let x = 0; x <= W; x += 6) ctx.lineTo(x, top - 1 - Math.abs(Math.sin(x / W * Math.PI * 21) * Math.sin(x / W * Math.PI * 7)) * 3);
             ctx.lineTo(W, top + 6);
             ctx.closePath();
             ctx.fill();
@@ -1286,14 +1569,18 @@ function hdCloudSurface(ctx, W, top, H, left, right) {
     body.addColorStop(1, '#b9c9e0');
     ctx.fillStyle = body;
     ctx.fillRect(x0, top + 2, x1 - x0, H - top - 2);
-    for (let x = x0 + 4; x < x1 - 2; x += 9) {
-        const r = 6 + Math.abs(Math.sin(x * 0.37)) * 4;
-        const g = ctx.createRadialGradient(x + r * 0.3, top - r * 0.2, 0, x, top + r * 0.5, r);
-        g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.8, '#f4f8fd');
-        g.addColorStop(1, '#dde7f4');
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(x, top + r * 0.5, r, 0, Math.PI * 2); ctx.fill();
+    // Billows of mixed sizes, back row first; full-width strips wrap
+    const rnd = hdRandom(Math.round(x1 - x0) + 9), wrap = !left && !right ? hdWrap : (w, fn) => fn(0);
+    for (let row = 0; row < 2; row++) {
+        for (let x = x0 + 5; x < x1 - 4; x += 6 + rnd() * 9) {
+            const r = Math.min(5 + rnd() * (row ? 6 : 8), x - x0 + 3, x1 - x + 3), y = top + r * 0.55 + row * 3;
+            wrap(W, off => {
+                const g = ctx.createLinearGradient(0, y - r, 0, y + r);
+                g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, row ? '#ffffff' : '#eaf2fb'); g.addColorStop(1, row ? '#dbe7f5' : '#bfd2ea');
+                ctx.fillStyle = g;
+                ctx.beginPath(); ctx.arc(x + off, y, r, 0, Math.PI * 2); ctx.fill();
+            });
+        }
     }
 }
 
@@ -1344,11 +1631,34 @@ function hdPlatformTexture(scene, w, h, variant, pp, crumbling) {
 
         if (style === 'cloud') {
             hdCloudSurface(ctx, W, y0, y0 + h + 4, x0 - 2, x0 + w + 2);
-            // Soft rounded underside
-            ctx.fillStyle = '#c9d8ec';
-            for (let x = x0 + 6; x < x0 + w - 4; x += 10) {
-                ctx.beginPath(); ctx.arc(x, y0 + h - 2, 5 + Math.abs(Math.sin(x)) * 3, 0, Math.PI); ctx.fill();
+            // Rounded blue underside, darkest below: it lifts the platform off
+            // the clouds behind it
+            ctx.globalCompositeOperation = 'destination-over';
+            for (let x = x0 + 5; x < x0 + w - 3; x += 7 + rnd() * 8) {
+                const r = 5 + rnd() * 6, g = ctx.createLinearGradient(0, y0 + h - 4, 0, y0 + h + 9);
+                g.addColorStop(0, '#a9c3e6'); g.addColorStop(1, '#7299cf');
+                ctx.fillStyle = g;
+                ctx.beginPath(); ctx.arc(Math.max(x0 + r - 2, Math.min(x0 + w - r + 2, x)), y0 + h - 1, r, 0, Math.PI); ctx.fill();
             }
+            ctx.globalCompositeOperation = 'source-atop';
+            const under = ctx.createLinearGradient(0, y0 + h * 0.35, 0, y0 + h + 4);
+            under.addColorStop(0, 'rgba(110,150,210,0)'); under.addColorStop(1, 'rgba(96,138,204,0.7)');
+            ctx.fillStyle = under; ctx.fillRect(0, y0 + h * 0.35, W, h);
+            // Round off the block's corners
+            ctx.globalCompositeOperation = 'destination-in';
+            const cr = Math.min(h * 0.62, w / 3);
+            ctx.fillStyle = '#fff';
+            ctx.beginPath(); ctx.rect(x0 + cr * 0.7, 0, w - cr * 1.4, H);
+            [x0 + cr - 3, x0 + w - cr + 3].forEach(cx => { ctx.moveTo(cx + cr, y0 + h * 0.42); ctx.arc(cx, y0 + h * 0.42, cr, 0, Math.PI * 2); });
+            ctx.fill();
+            ctx.globalCompositeOperation = 'source-atop';
+            // A curl or two drawn into the cloud
+            ctx.strokeStyle = 'rgba(120,155,205,0.65)'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+            for (let i = 0; i < Math.max(1, w / 55); i++) {
+                const cx = x0 + 12 + rnd() * Math.max(1, w - 24), cy = y0 + h * 0.5 + rnd() * 3, d = rnd() < 0.5 ? 1 : -1;
+                ctx.beginPath(); ctx.moveTo(cx - d * 9, cy + 3); ctx.quadraticCurveTo(cx, cy + 4, cx + d * 3, cy); ctx.arc(cx, cy, 3, d > 0 ? 0 : Math.PI, d > 0 ? -Math.PI * 1.2 : Math.PI * 2.2, d > 0); ctx.stroke();
+            }
+            ctx.globalCompositeOperation = 'source-over';
             if (crumbling) hdCrumbleMarks(ctx, x0, y0, w, h, rnd, 'rgba(120,140,170,0.6)');
             return;
         }
@@ -1393,6 +1703,19 @@ function hdPlatformTexture(scene, w, h, variant, pp, crumbling) {
                 ctx.moveTo(sx - 3, y0 + h - 1); ctx.lineTo(sx, y0 + h + len); ctx.lineTo(sx + 3, y0 + h - 1);
                 ctx.fill();
             }
+        }
+
+        // Broken rock hanging under the block, thinning out at both ends
+        if (style !== 'girder' && w >= 40) {
+            const deep = hdMix(parseInt(pp.face[1].slice(1), 16), 0x000000, 0.35);
+            ctx.fillStyle = hdHex(deep);
+            ctx.beginPath(); ctx.moveTo(x0 + 3, y0 + h - 2);
+            for (let x = x0 + 6; x < x0 + w - 4; x += 5 + rnd() * 7) {
+                const u = (x - x0) / w, hang = Math.sin(u * Math.PI) * (style === 'masonry' ? 3 : 4.5 + (variant % 3));
+                ctx.lineTo(x, y0 + h + hang * (0.35 + rnd() * 0.65));
+                if (style === 'masonry') ctx.lineTo(x + 5, y0 + h + hang * 0.4);
+            }
+            ctx.lineTo(x0 + w - 3, y0 + h - 2); ctx.fill();
         }
 
         // Receding side face
@@ -1492,6 +1815,7 @@ function hdPlatformTexture(scene, w, h, variant, pp, crumbling) {
                 ctx.fill();
             }
         }
+        hdPlatformDetail(ctx, x0, y0, w, h, variant, pp, rnd);
         // Soft occlusion along the underside
         const ao = ctx.createLinearGradient(0, y0 + h - 6, 0, y0 + h);
         ao.addColorStop(0, 'rgba(10,6,4,0)');
@@ -1529,6 +1853,14 @@ function hdPlatformTexture(scene, w, h, variant, pp, crumbling) {
             ctx.closePath();
             ctx.fill();
         }
+        // Nicks and stains keep the top from reading as a plain ribbon
+        if (!pp.turf) {
+            for (let i = 0; i < w / 16; i++) {
+                const nx = x0 + 2 + rnd() * (w - 8), len = 3 + rnd() * 12, ny = y0 - 1 - rnd() * (d - 1.5);
+                ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.13)' : 'rgba(255,255,255,0.16)';
+                ctx.fillRect(nx - (ny - y0) * 0.9, ny, Math.min(len, x0 + w - nx), 1);
+            }
+        }
         // Light catching the standing edge
         ctx.fillStyle = pp.rim;
         ctx.fillRect(x0, y0 - 0.5, w, 1.2);
@@ -1555,6 +1887,106 @@ function hdPlatformTexture(scene, w, h, variant, pp, crumbling) {
             }
         }
     });
+}
+
+// What makes one block differ from the next: carvings, seams, stains, moss.
+// Clipped to the front face; `variant` picks the story.
+function hdPlatformDetail(ctx, x0, y0, w, h, variant, pp, rnd) {
+    const at = (m) => x0 + m + rnd() * Math.max(1, w - m * 2), mid = y0 + h * 0.58;
+    // Broad patches of light and dark first
+    for (let i = 0; i < w / 40; i++) {
+        const px = at(6);
+        ctx.save(); ctx.translate(px, mid); ctx.scale(1, 0.5);
+        hdSoftDot(ctx, 0, 0, 14 + rnd() * 22, rnd() < 0.5 ? 0xffffff : 0x000000, 0.13);
+        ctx.restore();
+    }
+    ctx.lineCap = 'round';
+    const crack = (cx, len, color) => {
+        let x = cx, y = y0 + 3;
+        ctx.strokeStyle = color; ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(x, y);
+        for (let k = 0; k < 5; k++) { x += (rnd() - 0.4) * 6; y += len / 5; ctx.lineTo(x, y); }
+        ctx.stroke();
+    };
+    if (pp.style === 'earth') {
+        // Buried things: a big stone, a fossil shell, a bone, a burrow
+        const cx = at(16);
+        if (variant % 6 === 1) {
+            ctx.strokeStyle = 'rgba(240,225,190,0.75)'; ctx.lineWidth = 1.2; ctx.beginPath();
+            for (let a = 0; a < 11; a += 0.4) ctx.lineTo(cx + Math.cos(a) * a * 0.42, mid + 1 + Math.sin(a) * a * 0.42);
+            ctx.stroke();
+        } else if (variant % 6 === 2) {
+            ctx.fillStyle = 'rgba(12,7,4,0.75)'; ctx.beginPath(); ctx.ellipse(cx, mid + 1, 5, 3.8, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ffe9a0'; ctx.fillRect(cx - 2.2, mid, 1.3, 1.3); ctx.fillRect(cx + 1, mid, 1.3, 1.3);
+        } else if (variant % 6 === 3) {
+            ctx.strokeStyle = '#e8dcc0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx - 6, mid + 2); ctx.lineTo(cx + 6, mid); ctx.stroke();
+            ctx.fillStyle = '#e8dcc0'; [[-6, 0.4], [-6, 3.4], [6, -1.4], [6, 1.6]].forEach(p => { ctx.beginPath(); ctx.arc(cx + p[0], mid + p[1], 1.7, 0, Math.PI * 2); ctx.fill(); });
+        } else hdRock(ctx, cx, y0 + h, 7 + rnd() * 5, pp.pebbles[1], pp.pebbles[0]);
+        for (let i = 0; i < w / 45; i++) {
+            const rx = at(5);
+            ctx.strokeStyle = 'rgba(200,160,110,0.35)'; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(rx, y0 + 5); ctx.bezierCurveTo(rx + 6, y0 + h * 0.5, rx - 5, y0 + h * 0.7, rx + 5, y0 + h); ctx.stroke();
+        }
+    } else if (pp.style === 'sandstone') {
+        // Coloured layers, wind-worn pockets and old carvings
+        const by = y0 + 4 + rnd() * (h * 0.45);
+        ctx.fillStyle = variant % 2 ? 'rgba(255,236,200,0.22)' : 'rgba(90,30,20,0.2)';
+        ctx.beginPath(); ctx.moveTo(x0, by);
+        for (let x = x0; x <= x0 + w; x += 8) ctx.lineTo(x, by + Math.sin(x * 0.09 + variant) * 1.6);
+        for (let x = x0 + w; x >= x0; x -= 8) ctx.lineTo(x, by + 4 + Math.sin(x * 0.12 + variant * 2) * 1.4);
+        ctx.fill();
+        const cx = at(16);
+        ctx.strokeStyle = pp.strata.replace(/[\d.]+\)$/, '0.75)'); ctx.lineWidth = 1.2;
+        if (variant % 6 === 1) {
+            ctx.beginPath(); for (let a = 0; a < 12; a += 0.4) ctx.lineTo(cx + Math.cos(a) * a * 0.4, mid + Math.sin(a) * a * 0.4); ctx.stroke();
+        } else if (variant % 6 === 3) {
+            ctx.beginPath(); ctx.arc(cx, mid, 3, 0, Math.PI * 2); ctx.stroke();
+            for (let a = 0; a < 8; a++) { const c = Math.cos(a * 0.785), q = Math.sin(a * 0.785); ctx.beginPath(); ctx.moveTo(cx + c * 4.4, mid + q * 4.4); ctx.lineTo(cx + c * 6.6, mid + q * 6.6); ctx.stroke(); }
+        } else if (variant % 6 === 4) {
+            for (let k = -2; k < 3; k++) { ctx.beginPath(); ctx.moveTo(cx + k * 7 - 3, mid + 3); ctx.lineTo(cx + k * 7, mid - 3); ctx.lineTo(cx + k * 7 + 3, mid + 3); ctx.stroke(); }
+        } else {
+            ctx.fillStyle = 'rgba(60,24,12,0.3)';
+            for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.ellipse(cx + i * 6 - 9, mid + (rnd() - 0.5) * 6, 1.5 + rnd() * 1.6, 1 + rnd(), 0, 0, Math.PI * 2); ctx.fill(); }
+        }
+        crack(at(10), h - 4, 'rgba(60,24,12,0.45)');
+    } else if (pp.style === 'rock') {
+        // Facets, and a glowing seam in some
+        for (let i = 0; i < w / 14; i++) {
+            const fx = at(4), fy = y0 + 2 + rnd() * (h - 6), r = 5 + rnd() * 9;
+            ctx.fillStyle = rnd() < 0.5 ? 'rgba(190,215,255,0.09)' : 'rgba(0,0,8,0.2)';
+            ctx.beginPath(); ctx.moveTo(fx, fy - r * 0.6); ctx.lineTo(fx + r, fy); ctx.lineTo(fx + r * 0.2, fy + r * 0.7); ctx.lineTo(fx - r * 0.7, fy + r * 0.2); ctx.fill();
+        }
+        if (variant % 2 && pp.crystals) {
+            const c = pp.crystals[variant % pp.crystals.length];
+            let x = at(14), y = y0 + 4;
+            for (let k = 0; k < 6; k++) { hdSoftDot(ctx, x, y, 5, c, 0.4); ctx.fillStyle = hdHex(hdMix(c, 0xffffff, 0.4)); ctx.fillRect(x - 0.8, y - 0.8, 1.7, 1.7); x += 2 + rnd() * 5; y += (rnd() - 0.3) * 5; }
+        }
+        crack(at(8), h - 5, 'rgba(0,0,6,0.55)');
+    } else if (pp.style === 'masonry') {
+        // Missing stones, an iron ring, a carved crest, moss in the joints
+        const course = Math.min(10, h / 2), cx = x0 + 1 + Math.floor(rnd() * Math.max(1, w / 24 - 1)) * 24;
+        if (variant % 3 === 0) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(cx + 1, y0 + 1, 22, course - 1.5); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(cx + 1, y0 + course - 1.6, 22, 1); }
+        else if (variant % 3 === 1) { ctx.strokeStyle = 'rgba(20,16,24,0.85)'; ctx.lineWidth = 1.7; ctx.beginPath(); ctx.arc(x0 + w / 2, mid + 1, 3.8, 0, Math.PI * 2); ctx.stroke(); ctx.fillStyle = 'rgba(20,16,24,0.9)'; ctx.fillRect(x0 + w / 2 - 1.6, y0 + 3, 3.2, 4); }
+        else { ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.moveTo(x0 + w / 2 - 6, y0 + 3); ctx.lineTo(x0 + w / 2 + 6, y0 + 3); ctx.lineTo(x0 + w / 2 + 5, mid + 2); ctx.lineTo(x0 + w / 2, y0 + h - 2); ctx.lineTo(x0 + w / 2 - 5, mid + 2); ctx.fill(); ctx.fillStyle = pp.rim; hdStar(ctx, x0 + w / 2, mid - 1, 3.4, 1.4); }
+        for (let i = 0; i < w / 30; i++) { const mx = at(4); ctx.fillStyle = 'rgba(96,120,60,0.34)'; ctx.beginPath(); ctx.ellipse(mx, y0 + (rnd() < 0.5 ? 1 : course), 4 + rnd() * 7, 1.3 + rnd() * 1.4, 0, 0, Math.PI * 2); ctx.fill(); }
+        crack(at(8), h - 3, 'rgba(10,6,14,0.55)');
+    } else if (pp.style === 'girder') {
+        // Rust runs, and a row of lamps or a stencilled number on some
+        for (let i = 0; i < w / 22; i++) {
+            const rx = at(12), len = 4 + rnd() * (h - 8), g = ctx.createLinearGradient(0, y0 + 4, 0, y0 + 4 + len);
+            g.addColorStop(0, 'rgba(176,84,30,0.5)'); g.addColorStop(1, 'rgba(176,84,30,0)');
+            ctx.fillStyle = g; ctx.fillRect(rx, y0 + 4, 1.5 + rnd() * 3, len);
+        }
+        const cx = x0 + w / 2;
+        if (variant % 3 === 1 && w > 60) {
+            ctx.fillStyle = '#20262e'; ctx.fillRect(cx - 15, mid - 4, 30, 7);
+            for (let k = -1; k < 2; k++) { hdSoftDot(ctx, cx + k * 9, mid - 0.5, 6, 0xffb060, 0.6); ctx.fillStyle = '#ffe6b8'; ctx.fillRect(cx + k * 9 - 1.5, mid - 1.8, 3, 2.6); }
+        } else if (variant % 3 === 2 && w > 60) {
+            ctx.fillStyle = '#39424c'; ctx.fillRect(cx - 13, mid - 5, 26, 8);
+            ctx.fillStyle = '#d8dee4'; ctx.font = 'bold 7px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText('B-' + (10 + variant * 7), cx, mid - 0.6);
+        }
+    }
 }
 
 function hdCrumbleMarks(ctx, x0, y0, w, h, rnd, color) {
@@ -1698,36 +2130,43 @@ function hdForegroundTexture(scene, key, fg) {
 function hdOverhangTexture(scene, key, style) {
     return hdTexture(scene, key, 360, 110, (ctx) => {
         const rnd = hdRandom(1212);
+        // Everything grows down from above the frame and thins out to nothing at
+        // both ends, so no edge of the picture ever shows
+        const env = x => Math.pow(Math.max(0, Math.sin(Math.min(1, Math.max(0, (x - 8) / 344)) * Math.PI)), 0.7);
         if (style === 'branch' || style === 'vines') {
             ctx.strokeStyle = style === 'vines' ? '#10200c' : '#2a1c10';
-            ctx.lineWidth = 7;
-            ctx.beginPath();
-            ctx.moveTo(-10, 8);
-            ctx.quadraticCurveTo(160, 40, 350, 18);
-            ctx.stroke();
+            ctx.lineCap = 'round';
+            const spineY = x => -16 + 42 * Math.sin(x / 360 * Math.PI) + 5 * Math.sin(x * 0.04);
+            for (let x = 4; x < 356; x += 3) {
+                ctx.lineWidth = 1 + 6 * env(x);
+                ctx.beginPath(); ctx.moveTo(x, spineY(x)); ctx.lineTo(x + 3, spineY(x + 3)); ctx.stroke();
+            }
+            for (let i = 0; i < 7; i++) {       // twigs
+                const x = 60 + i * 38 + rnd() * 14, len = (16 + rnd() * 26) * env(x), d = rnd() < 0.5 ? -1 : 1;
+                ctx.lineWidth = 2.4;
+                ctx.beginPath(); ctx.moveTo(x, spineY(x)); ctx.quadraticCurveTo(x + d * 6, spineY(x) + len * 0.6, x + d * 18, spineY(x) + len); ctx.stroke();
+            }
             if (style === 'vines') {
-                ctx.lineWidth = 2.5;
-                for (let i = 0; i < 9; i++) {
-                    const x = 20 + rnd() * 320, len = 50 + rnd() * 60;
-                    ctx.beginPath(); ctx.moveTo(x, 20); ctx.quadraticCurveTo(x + 10, len * 0.6, x - 4, len); ctx.stroke();
+                ctx.lineWidth = 2.2;
+                for (let i = 0; i < 10; i++) {
+                    const x = 30 + rnd() * 300, len = (30 + rnd() * 62) * env(x), y = spineY(x);
+                    ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 10, y + len * 0.6, x - 4, y + len); ctx.stroke();
                 }
             }
-            for (let i = 0; i < 70; i++) {
-                const t = rnd();
-                const x = t * 340;
-                const y = 14 + Math.sin(t * Math.PI) * 26 + rnd() * (style === 'vines' ? 80 : 50);
-                const r = 8 + rnd() * 12;
-                ctx.fillStyle = hdHex(hdMix(0x0f200c, 0x2a5220, rnd()));
+            for (let i = 0; i < 120; i++) {
+                const x = 10 + rnd() * 340, k = env(x), y = spineY(x) + (rnd() * rnd() * (style === 'vines' ? 74 : 54) - 4) * k;
+                const r = (6 + rnd() * 12) * (0.35 + 0.65 * k);
+                ctx.fillStyle = hdHex(hdMix(0x0f200c, 0x2f5c22, rnd()));
                 ctx.beginPath();
-                ctx.ellipse(x, y, r, r * 0.55, rnd() * Math.PI, 0, Math.PI * 2);
+                ctx.ellipse(x, y, r, r * 0.5, rnd() * Math.PI, 0, Math.PI * 2);
                 ctx.fill();
             }
         } else if (style === 'stalactites') {
             ctx.fillStyle = '#07090f';
-            ctx.fillRect(0, 0, 360, 14);
-            for (let x = 0; x < 360; x += 14 + rnd() * 30) {
-                const len = 30 + rnd() * 70, w = 12 + rnd() * 16;
-                ctx.beginPath(); ctx.moveTo(x - w / 2, 0); ctx.lineTo(x, len); ctx.lineTo(x + w / 2, 0); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(180, 40, 360, 0); ctx.fill();
+            for (let x = 20; x < 345; x += 12 + rnd() * 26) {
+                const len = (24 + rnd() * 74) * env(x), w = (10 + rnd() * 16) * (0.4 + 0.6 * env(x));
+                ctx.beginPath(); ctx.moveTo(x - w / 2, 0); ctx.quadraticCurveTo(x - w * 0.15, len * 0.6, x, len); ctx.quadraticCurveTo(x + w * 0.15, len * 0.6, x + w / 2, 0); ctx.fill();
             }
         } else if (style === 'chains') {
             ctx.strokeStyle = '#0c0a10';

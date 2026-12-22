@@ -65,6 +65,7 @@ function detectLowFxMode(scene) {
     lowFxMode = _perfForcedLowFx !== null
         ? _perfForcedLowFx
         : ((touchDevice && (lowMemory || fewCores)) || (lowMemory && fewCores));
+    if (lowFxMode) capHires(1);
     return lowFxMode;
 }
 
@@ -85,9 +86,8 @@ function setLowFxMode(scene, enabled) {
             if (entry.obj) entry.obj.setVisible(!lowFxMode);
         });
     }
-    if (lowFxMode && scene.cameras.main.postFX) {
-        scene.cameras.main.postFX.clear();
-    }
+    if (lowFxMode && typeof Cinema !== 'undefined') Cinema.disable();
+    if (lowFxMode) capHires(1);
 }
 
 function createPerformanceMonitor(scene) {
@@ -130,7 +130,15 @@ function updatePerformanceMonitor(scene, delta) {
         const averageFps = _perfSampleFrames / (_perfSampleElapsed / 1000);
         if (_perfForcedLowFx === null && _perfWarmupElapsed >= 5000 && !lowFxMode) {
             _perfLowWindows = averageFps < 48 ? _perfLowWindows + 1 : 0;
-            if (_perfLowWindows >= 2) setLowFxMode(scene, true);
+            if (_perfLowWindows >= 2) {
+                // First give up pixels, then effects
+                if (hiresActive && hiresForced === null && hiresScale > 1) {
+                    capHires(1);
+                    _perfLowWindows = 0;
+                } else {
+                    setLowFxMode(scene, true);
+                }
+            }
         }
         _perfSampleElapsed = 0;
         _perfSampleFrames = 0;

@@ -212,9 +212,7 @@ function applyDailyModifiers(scene) {
             case 'oneLife':
                 // Set lives to 1
                 lives = 1;
-                if (typeof livesText !== 'undefined' && livesText && livesText.setText) {
-                    livesText.setText(typeof formatLivesHUD === 'function' ? formatLivesHUD(1) : '♥');
-                }
+                Hud.setLives(1);
                 break;
 
             case 'bigPlayer':
@@ -243,31 +241,9 @@ function showDailyModifierHUD(scene) {
 
     const challenge = getDailyChallenge();
 
-    // A small, centered challenge chip keeps the special rules legible without
-    // building a second text-heavy HUD above the playfield.
-    const chip = scene.add.rectangle(400, 20, 350, 38, 0x291b0b, 0.82);
-    chip.setStrokeStyle(1, 0xa85e14).setScrollFactor(0).setDepth(1499);
-
-    const modText = challenge.modifiers.map(m => {
-        const mod = DAILY_MODIFIERS[m];
-        return mod ? `${mod.icon} ${mod.name}` : m;
-    }).join('  |  ');
-
-    const targetStr = typeof formatTime === 'function'
-        ? formatTime(challenge.targetTime)
-        : (challenge.targetTime / 1000).toFixed(1) + 's';
-
-    const header = scene.add.text(400, 8, `☀ DAILY   ·   ⏱ ${targetStr}`, {
-        fontSize: '11px', fill: '#ffb34d', fontStyle: 'bold'
-    }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(1500);
-
-    const modDisplay = scene.add.text(400, 23, modText, {
-        fontSize: '10px', fill: '#ffcc00'
-    }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(1500);
-
-    if (typeof gameplayHudObjects !== 'undefined') {
-        gameplayHudObjects.push(chip, header, modDisplay);
-    }
+    // A small chip under the level track keeps the special rules legible
+    const names = challenge.modifiers.map(m => DAILY_MODIFIERS[m] ? DAILY_MODIFIERS[m].name : m).join('  ·  ');
+    Hud.daily(challenge.targetTime, names.toUpperCase());
 }
 
 // --- Complete the daily challenge ---

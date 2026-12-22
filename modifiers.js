@@ -62,7 +62,7 @@ function applyModifiers(scene) {
     // --- Assist Modifiers ---
     if (isModifierActive('assist', 'extraLives')) {
         lives = 5;
-        if (livesText) livesText.setText(typeof formatLivesHUD === 'function' ? formatLivesHUD(5) : '♥♥♥♥♥');
+        Hud.setLives(5);
     }
 
     if (isModifierActive('assist', 'slowEnemies')) {
@@ -86,7 +86,7 @@ function applyModifiers(scene) {
     // --- Hardcore Modifiers ---
     if (isModifierActive('hardcore', 'oneLife')) {
         lives = 1;
-        if (livesText) livesText.setText(typeof formatLivesHUD === 'function' ? formatLivesHUD(1) : '♥');
+        Hud.setLives(1);
     }
 
     if (isModifierActive('hardcore', 'noCheckpoints')) {
@@ -123,6 +123,7 @@ function applyModifiers(scene) {
         if (typeof TARGET_TIMES !== 'undefined') {
             const limit = (TARGET_TIMES[currentLevelIndex] || 60000) * 0.8;
             scene._hardcoreTimeLimit = limit;
+            Hud.setGoalTime('LIMIT', limit, true);
         }
     }
 }
@@ -147,25 +148,20 @@ function updateModifiers(scene, delta) {
         if (levelTimer >= scene._hardcoreTimeLimit && !gameOver && !levelComplete) {
             // Force game over
             lives = 0;
-            if (livesText) livesText.setText(typeof formatLivesHUD === 'function' ? formatLivesHUD(0) : '—');
+            Hud.setLives(0);
             gameOver = true;
             scene.physics.pause();
             if (typeof stopBackgroundMusic === 'function') stopBackgroundMusic();
             playSound('gameOver');
 
-            const timeUpText = scene.add.text(400, 250, 'TIME UP!', {
-                fontSize: '48px', fill: '#ff0000',
-                backgroundColor: '#000', padding: { x: 20, y: 10 }
-            }).setOrigin(0.5).setScrollFactor(0).setDepth(1000);
-
-            const restartButton = scene.add.text(400, 370, 'RESTART LEVEL', {
-                fontSize: '28px', fill: '#fff',
-                backgroundColor: '#444', padding: { x: 20, y: 10 }
-            }).setOrigin(0.5).setScrollFactor(0).setDepth(1000);
-            restartButton.setInteractive({ useHandCursor: true });
-            restartButton.on('pointerup', function() {
-                restartWithTransition(scene);
+            const s = UI.screen(scene, { id: 'time-up', depth: 1000, backdrop: 'dim', enter: 'pop' });
+            s.panel(VIEW_W / 2, 300, 440, 220);
+            s.title(VIEW_W / 2, 258, 'TIME UP!').text.setColor(UI.theme.text.danger);
+            s.button(VIEW_W / 2, 346, 'Restart Level', {
+                role: 'go', size: 'lg', default: true, onClick: () => restartWithTransition(scene)
             });
+            s.hintBar([['ENTER', 'Restart Level']]);
+            s.open();
         }
     }
 }
