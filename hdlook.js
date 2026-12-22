@@ -23,7 +23,7 @@ let hdBiomeName = null;
 let hdRig = null;
 let hdCoinGlows = [];
 let hdParticles = [];      // screen-space ambient particles
-let hdCritters = [];       // butterflies, birds and bats
+let hdCritters = [];       // distant birds and bats
 let hdDrifters = [];       // layers that drift sideways (mist)
 let hdOptional = [];       // decoration hidden when low-FX mode kicks in
 let hdDarkness = null;
@@ -32,6 +32,7 @@ let hdBoss = null;
 let hdBubbles = [];
 let hdGlowFollowers = [];
 let hdNextShootingStar = 0;
+let hdParticleCam = null;  // camera position the particles last saw
 
 function shouldUseHdLook() {
     const params = new URLSearchParams(window.location.search);
@@ -99,7 +100,9 @@ function hdTexture(scene, key, w, h, draw, blur) {
         small.width = Math.ceil(w / blur);
         small.height = Math.ceil(h / blur);
         const sctx = small.getContext('2d');
-        sctx.scale(1 / blur, 1 / blur);
+        // By its real size: a rounded-up edge column would be half empty and
+        // show as a line where the texture repeats
+        sctx.scale(small.width / w, small.height / h);
         draw(sctx, w, h);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
@@ -710,6 +713,7 @@ function hdResetSceneryState() {
     hdLoopers = [];
     hdDarkness = null;
     hdNextShootingStar = 0;
+    hdParticleCam = null;
 }
 
 // A tiled strip that scrolls with the camera at `factor`. In a level it is
@@ -724,7 +728,8 @@ function hdLayer(scene, key, y, height, factor, depth, alpha) {
     // of the texture onto the top edge
     const strip = scene.add.tileSprite(0, y + 0.5, width, height - 1, key).setOrigin(0, 0);
     strip.tilePositionY = 0.5;
-    strip.setScrollFactor(factor, 0).setDepth(depth);
+    // The ground layer belongs to the world, so it sinks away in tall levels
+    strip.setScrollFactor(factor, factor === 1 ? 1 : 0).setDepth(depth);
     strip.hdDrift = 0;
     if (alpha !== undefined) strip.setAlpha(alpha);
     if (hdEndless()) hdStrips.push({ strip: strip, f: factor });
@@ -771,6 +776,8 @@ function buildHdLook(scene) {
     hdCreatureTextures(scene);
     hdBossPartTextures(scene);
     hdPlayerTextures(scene);
+
+    Alive.attach(scene);
 
     // Endless runs start in the meadow and tour every world
     hdBuildScenery(scene, hdEndless() ? HD_ENDLESS_ORDER[0] : hdBiomeFor(currentLevel));
@@ -831,7 +838,8 @@ function hdBuildScenery(scene, name) {
     cutToStretches(() => hdLayer(scene, groundKey, 560 - HD_GROUND_LIP, 600 - 560 + HD_GROUND_LIP, 1, -3));
 
     // Grass tufts in front of the player, so feet sink into the grass
-    if (recipe.tufts) {
+    // (alive.js grows its own, except in low-FX mode and endless runs)
+    if (recipe.tufts && (low || hdEndless())) {
         const key = hdTuftStripTexture(scene, 'hd_tufts_' + name, recipe.tufts);
         cutToStretches(() => hdLayer(scene, key, 562 - 14, 14, 1, 11)).forEach(t => hdOptional.push(t));
     }
@@ -841,7 +849,7 @@ function hdBuildScenery(scene, name) {
     // (left out over pits, which it would hide)
     if (!low && recipe.foreground && !stretches) {
         const key = hdForegroundTexture(scene, 'hd_fg_' + name, recipe.foreground);
-        hdOptional.push(hdLayer(scene, key, 556, 46, 1.3, 70, 0.95));
+        hdOptional.push(hdLayer(scene, key, 556, 46, 1.3, 70, 0.95).setScrollFactor(1.3, 1));
     }
     if (!low && recipe.overhang) {
         const key = hdOverhangTexture(scene, 'hd_overhang_' + recipe.overhang, recipe.overhang);
@@ -870,6 +878,8 @@ function hdBuildScenery(scene, name) {
     hdScenery = scene.children.list.filter(o => !before.has(o));
     hdNoteWorldKeys(name, texBefore);
     if (hdEndless()) hdUpdateStrips(scene);
+    // After the list above: living scenery looks after its own sprites
+    Alive.setWorld(name);
 }
 
 // Remembers which textures a world painted (endless only), so they can be
@@ -926,14 +936,7 @@ function hdSwitchWorld(scene, name) {
             hdRestylePlatforms(scene);
             hdReleaseWorld(scene, oldName, name);
             if (typeof updateEndlessHudTitle === 'function') updateEndlessHudTitle();
-            // Below the HUD and tutorial hints
-            const title = scene.add.text(400, 225, hdBiome.title, {
-                fontSize: '26px', fill: '#ffffff', fontStyle: 'bold', stroke: '#000', strokeThickness: 5
-            }).setOrigin(0.5).setScrollFactor(0).setDepth(95).setAlpha(0);
-            scene.tweens.add({
-                targets: title, alpha: 1, y: 215, duration: 400, hold: 1400, yoyo: true,
-                onComplete: () => title.destroy()
-            });
+            Hud.card({ caption: 'NOW ENTERING', name: hdBiome.title.toUpperCase() });
             scene.tweens.add({
                 targets: flash, alpha: 0, duration: 500, ease: 'Sine.easeOut',
                 onComplete: () => { flash.destroy(); hdSwitching = false; }
@@ -964,6 +967,10 @@ function hdQueueWarmup(scene, name) {
     r.layers.forEach(L => jobs.push(() => L.tex(scene)));
     (r.props || []).forEach(p => {
         if (p.kind === 'gear') jobs.push(() => hdGearTexture(scene, 'hd_gear_' + p.radius + '_' + p.color.toString(16), p.radius, p.color));
+        if (p.kind === 'art') {
+            jobs.push(() => hdPropTexture(scene, p.art));
+            if (p.art.spin) jobs.push(() => hdPropTexture(scene, p.art.spin));
+        }
         if (p.kind === 'island') jobs.push(() => hdIslandTexture(scene, 'hd_island'));
     });
     jobs.push(() => hdGroundTexture(scene, 'hd_ground_' + name, r.ground));
@@ -975,7 +982,7 @@ function hdQueueWarmup(scene, name) {
         const texBefore = new Set(game.textures.getTextureKeys());
         job();
         hdNoteWorldKeys(name, texBefore);
-    });
+    }).concat(Alive.warm(name));     // small and shared: these are never released
 }
 
 function hdUpdateEndless(scene) {
@@ -1037,7 +1044,11 @@ function hdBuildProps(scene, p, rnd, low) {
     const reach = endless ? 2400 : VIEW_W + Math.max(0, currentLevel.worldWidth - VIEW_W) * p.f;
     const start = endless ? scene.cameras.main.scrollX * p.f - 200 : 0;
     const loop = obj => { if (endless) hdLoop(obj, p.f, reach); };
-    let key = null;
+    let key = null, spinKey = null;
+    if (p.kind === 'art') {
+        key = hdPropTexture(scene, p.art);
+        if (p.art.spin) spinKey = hdPropTexture(scene, p.art.spin);
+    }
     if (p.kind === 'gear') key = hdGearTexture(scene, 'hd_gear_' + p.radius + '_' + p.color.toString(16), p.radius, p.color);
     if (p.kind === 'island') key = hdIslandTexture(scene, 'hd_island');
     for (let x = start + 60 + rnd() * p.spacing[0]; x < start + reach; x += p.spacing[0] + rnd() * (p.spacing[1] - p.spacing[0])) {
@@ -1067,6 +1078,30 @@ function hdBuildProps(scene, p, rnd, low) {
             const gear = scene.add.image(x, y, key).setScrollFactor(p.f, 0).setDepth(p.depth);
             scene.tweens.add({ targets: gear, angle: rnd() < 0.5 ? 360 : -360, duration: 9000 + p.radius * 120, repeat: -1 });
             loop(gear);
+        } else if (p.kind === 'art') {
+            // A landmark standing between two layers, with an optional moving
+            // part and an optional glow
+            const a = p.art, s = p.scale ? p.scale[0] + rnd() * (p.scale[1] - p.scale[0]) : 1, flip = !a.spin && rnd() < 0.5;
+            const o = scene.add.image(x, y, key).setOrigin(0.5, 1).setScale(s).setFlipX(flip).setScrollFactor(p.f, 0).setDepth(p.depth);
+            if (p.alpha) o.setAlpha(p.alpha);
+            if (p.drift) hdLoop(o, p.f, reach + 200, p.drift);
+            else loop(o);
+            hdOptional.push(o);
+            if (p.anim === 'bob') scene.tweens.add({ targets: o, y: y - 12, duration: 4200 + rnd() * 2000, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+            if (spinKey) {
+                const b = scene.add.image(x + a.spin.dx * s, y + a.spin.dy * s, spinKey).setScale(s).setScrollFactor(p.f, 0).setDepth(p.depth + 0.1);
+                scene.tweens.add({ targets: b, angle: 360, duration: a.spin.ms, repeat: -1 });
+                loop(b);
+                hdOptional.push(b);
+            }
+            if (a.glow) {
+                const g = scene.add.image(x + (flip ? -1 : 1) * a.glow.dx * s, y + a.glow.dy * s, 'hd_glow').setScale(a.glow.size * s).setTint(a.glow.color)
+                    .setBlendMode(Phaser.BlendModes.ADD).setAlpha(a.glow.alpha || 0.5).setScrollFactor(p.f, 0).setDepth(p.depth + 0.2);
+                scene.tweens.add({ targets: g, alpha: (a.glow.alpha || 0.5) * 0.6, duration: a.glow.ms || 1500, yoyo: true, repeat: -1, ease: 'Sine.easeInOut', delay: rnd() * 800 });
+                Cinema.light(g, { r: a.glow.size * 150 * s, color: a.glow.color, power: a.glow.power || 0.5 });
+                loop(g);
+                hdOptional.push(g);
+            }
         } else if (p.kind === 'island') {
             const s = p.scale[0] + rnd() * (p.scale[1] - p.scale[0]);
             const isl = scene.add.image(x, y, key).setScale(s).setAlpha(p.alpha).setScrollFactor(p.f, 0).setDepth(p.depth);
@@ -1149,25 +1184,6 @@ function hdBuildAmbient(scene, fx, rnd, low) {
             add('spark', s, { vx: 0, vy: 0, life: 0, delay: rnd() * 3 });
         }
     }
-    if (f.drips) {
-        for (let i = 0; i < 8; i++) {
-            const d = scene.add.image(rnd() * VIEW_W, -20, 'hd_drip').setScrollFactor(0).setDepth(58).setAlpha(0.8);
-            add('drip', d, { vy: 0, delay: rnd() * 4 });
-        }
-    }
-    if (f.butterflies) {
-        // World-space, each circling a home spot; in endless the homes hop
-        // ahead of the camera as it passes them
-        const from = hdEndless() ? scene.cameras.main.scrollX : 0;
-        const spread = hdEndless() ? 1600 : currentLevel.worldWidth - 500;
-        for (let i = 0; i < 4; i++) {
-            const hx = from + 300 + (i / 4) * spread + rnd() * 200;
-            const b = scene.add.image(hx, 520, hdButterflyTexture(scene, f.butterflies[i % f.butterflies.length]))
-                .setDepth(4).setScale(0.9);
-            hdCritters.push({ kind: 'butterfly', obj: b, hx: hx, hy: 505 + rnd() * 30, t: rnd() * 100, seed: rnd() * 10 });
-            hdOptional.push(b);
-        }
-    }
     if (f.bats) {
         for (let i = 0; i < 4; i++) {
             const b = scene.add.image(-60, 0, 'hd_bat').setScrollFactor(0).setDepth(-21).setScale(0.8 + rnd() * 0.5);
@@ -1232,7 +1248,7 @@ function hdTerrainBlock(scene, x, y, w, h, color, isGround, kind) {
     const step = hdEndless() ? 20 : 10;
     const qw = Math.max(20, Math.round(w / step) * step);
     const qh = hdEndless() ? 20 : Math.max(8, Math.round(h / 4) * 4);
-    const variant = Math.abs(Math.round(x * 7 + y * 13)) % 3;
+    const variant = Math.abs(Math.round(x * 7 + y * 13)) % (hdEndless() ? 3 : 6);
     const crumbling = kind === 'crumbling';
     const key = hdPlatformTexture(scene, qw, qh, variant, hdBiome.platform, crumbling);
     const img = scene.add.image(x, y, key);
@@ -1244,6 +1260,7 @@ function hdTerrainBlock(scene, x, y, w, h, color, isGround, kind) {
     img.setDepth(typeof DEPTH_TERRAIN !== 'undefined' ? DEPTH_TERRAIN : -2);
     img.hdPlat = { w: qw, h: qh, variant: variant, crumbling: crumbling };
     const parts = [img];
+    if (kind === undefined) Alive.platform(img, x, y, w, h);
 
     // Crumbling blocks shake by repositioning their parts, and hidden ones
     // must not give themselves away, so neither casts a shadow
@@ -1741,15 +1758,7 @@ function hdUpdateCritters(scene, dt) {
             c.obj.x -= c.speed * dt;
             c.obj.y = c.baseY + Math.sin(c.phase * 0.15) * 4;
             c.obj.scaleY = Math.abs(c.obj.scaleX) * (0.55 + Math.abs(Math.sin(c.phase)) * 0.6);
-            if (c.obj.x < -20) { c.obj.x = 820; c.baseY = 110 + Math.random() * 100; }
-        } else if (c.kind === 'butterfly') {
-            c.t += dt;
-            if (hdEndless() && c.hx < scene.cameras.main.scrollX - 300) c.hx += 1600;
-            const x = c.hx + Math.sin(c.t * 0.7 + c.seed) * 60 + Math.sin(c.t * 1.9) * 14;
-            const y = c.hy + Math.sin(c.t * 1.3 + c.seed * 2) * 22 + Math.sin(c.t * 4.1) * 5;
-            c.obj.setFlipX(x < c.obj.x);
-            c.obj.setPosition(x, y);
-            c.obj.scaleY = 0.9 * (0.25 + Math.abs(Math.sin(c.t * 16)) * 0.75);
+            if (c.obj.x < -20) { c.obj.x = VIEW_W + 20; c.baseY = 110 + Math.random() * 100; }
         } else if (c.kind === 'bat') {
             // Bats burst across the screen now and then, in a loose group
             if (!c.active) {
@@ -1757,7 +1766,7 @@ function hdUpdateCritters(scene, dt) {
                 if (c.delay <= 0) {
                     c.active = true;
                     c.dir = Math.random() < 0.5 ? 1 : -1;
-                    c.obj.setPosition(c.dir > 0 ? -30 : 830, 60 + Math.random() * 200).setFlipX(c.dir < 0);
+                    c.obj.setPosition(c.dir > 0 ? -30 : VIEW_W + 30, 60 + Math.random() * 200).setFlipX(c.dir < 0);
                     c.speed = 160 + Math.random() * 90;
                 }
                 return;
@@ -1766,16 +1775,26 @@ function hdUpdateCritters(scene, dt) {
             c.obj.x += c.dir * c.speed * dt;
             c.obj.y += Math.sin(c.t * 7) * 40 * dt;
             c.obj.scaleY = Math.abs(c.obj.scaleX) * (0.4 + Math.abs(Math.sin(c.t * 22)) * 0.7);
-            if (c.obj.x < -40 || c.obj.x > 840) { c.active = false; c.delay = 5 + Math.random() * 9; }
+            if (c.obj.x < -40 || c.obj.x > VIEW_W + 40) { c.active = false; c.delay = 5 + Math.random() * 9; }
         }
     });
 }
 
 function hdUpdateParticles(scene, dt) {
+    // They hang in the air of the world, so running past them moves them.
+    // A jump of the camera (door, respawn) carries them along instead.
+    const cam = scene.cameras.main;
+    const c = hdParticleCam || (hdParticleCam = { x: cam.scrollX, y: cam.scrollY });
+    let dx = cam.scrollX - c.x, dy = cam.scrollY - c.y;
+    c.x = cam.scrollX; c.y = cam.scrollY;
+    if (Math.abs(dx) > 160 || Math.abs(dy) > 160) dx = dy = 0;
+    const wind = Alive.wind;
     for (let i = 0; i < hdParticles.length; i++) {
         const p = hdParticles[i];
         const o = p.obj;
+        const par = p.near ? 1.25 : p.kind === 'spark' ? 1 : 0.75;
         p.t += dt;
+        p.x -= dx * par; p.y -= dy * par;
         switch (p.kind) {
             case 'mote':
                 p.x += (p.vx + Math.sin(p.t * 0.7) * 6) * dt;
@@ -1783,11 +1802,11 @@ function hdUpdateParticles(scene, dt) {
                 o.setAlpha(p.base * (0.6 + Math.sin(p.t * 2.3) * 0.4));
                 break;
             case 'dust':
-                p.x += p.vx * dt;
+                p.x += p.vx * (0.5 + wind * 1.4) * dt;
                 p.y += (p.vy + Math.sin(p.t * 1.7) * 12) * dt;
                 break;
             case 'leaf': {
-                p.x += (p.vx + Math.sin(p.t * 2.2) * 22) * dt;
+                p.x += (p.vx * (0.4 + wind * 1.5) + Math.sin(p.t * 2.2) * 22) * dt;
                 p.y += p.vy * dt;
                 o.rotation += p.spin * dt;
                 const base = p.near ? 2.6 : 1;
@@ -1809,7 +1828,7 @@ function hdUpdateParticles(scene, dt) {
                     p.delay -= dt;
                     o.setVisible(false);
                     if (p.delay <= 0) {
-                        p.x = 40 + Math.random() * 720; p.y = 40 + Math.random() * 160;
+                        p.x = 40 + Math.random() * (VIEW_W - 80); p.y = 40 + Math.random() * 160;
                         p.vx = (Math.random() - 0.5) * 160; p.vy = -60 - Math.random() * 80;
                         p.life = 0.9 + Math.random() * 0.6; p.delay = 1 + Math.random() * 3;
                         o.setVisible(true);
@@ -1821,24 +1840,13 @@ function hdUpdateParticles(scene, dt) {
                 p.x += p.vx * dt; p.y += p.vy * dt;
                 o.setRotation(Math.atan2(p.vy, p.vx)).setAlpha(Math.min(1, p.life * 2));
                 break;
-            case 'drip':
-                if (p.delay > 0) {
-                    p.delay -= dt;
-                    o.setVisible(false);
-                    if (p.delay <= 0) { p.x = 20 + Math.random() * (VIEW_W - 40); p.y = -10; p.vy = 0; o.setVisible(true); }
-                    continue;
-                }
-                p.vy += 500 * dt;
-                p.y += p.vy * dt;
-                if (p.y > 620) p.delay = 1 + Math.random() * 4;
-                break;
         }
         // Wrap drifting particles around the screen
-        if (p.kind !== 'spark' && p.kind !== 'drip') {
+        if (p.kind !== 'spark') {
             if (p.y > 620) { p.y = -20; p.x = Math.random() * (VIEW_W + 100); }
             if (p.y < -30) { p.y = 610; p.x = Math.random() * VIEW_W; }
             if (p.x < -30) p.x = VIEW_W + 30;
-            if (p.x > VIEW_W + 40) p.x = -20;
+            else if (p.x > VIEW_W + 40) p.x = -20;
         }
         o.setPosition(p.x, p.y);
     }

@@ -75,7 +75,7 @@ function takeOver() {
   await page.route('**/cdn.jsdelivr.net/**', r => r.fulfill({
     path: path.join(__dirname, '../node_modules/phaser/dist/phaser.min.js'), contentType: 'text/javascript' }));
   await page.addInitScript(seed, TIPS);
-  await page.goto(`${BASE}/?lowfx=0&res=${RES}&${QUERY}`);
+  await page.goto(`${BASE}/?${QUERY}&lowfx=0&res=${RES}`);
   await page.waitForFunction(() => typeof game !== 'undefined' && typeof player !== 'undefined' && player && player.body, null, { timeout: 60000 });
   await page.evaluate(takeOver);
   const save = async (name) => {
