@@ -181,6 +181,7 @@ const JUMP_BUFFER_TIME = 100; // ms
 // Player state
 let coyoteTimer = 0;
 let jumpBufferTimer = 0;
+let heldJumpTap = false;       // jump tapped during a hit-stop, spent when play resumes
 let wasOnGround = false;
 let jumpHeld = false;
 let wasJumpPressed = false;
@@ -738,6 +739,7 @@ function create() {
     movingPlatforms = [];
     coyoteTimer = 0;
     jumpBufferTimer = 0;
+    heldJumpTap = false;
     wasOnGround = false;
     jumpHeld = false;
     wasJumpPressed = false;
@@ -1572,7 +1574,13 @@ function update() {
     }
     if (gameOver || levelComplete || isPaused || showingMenu || showingLevelSelect ||
         (typeof showingSpeedrunSelect !== 'undefined' && showingSpeedrunSelect) ||
-        (typeof UI !== 'undefined' && UI.isOpen()) || Cinema.holding) {
+        (typeof UI !== 'undefined' && UI.isOpen())) {
+        return;
+    }
+    if (Cinema.holding) {
+        const down = cursors.up.isDown || cursors.space.isDown || touchJump;
+        if (down && !wasJumpPressed) heldJumpTap = true;
+        wasJumpPressed = down;
         return;
     }
 
@@ -1646,7 +1654,8 @@ function update() {
     const deltaS = this.game.loop.delta / 1000;
     const onGround = player.body.touching.down || player.body.blocked.down;
     const jumpPressed = cursors.up.isDown || cursors.space.isDown || touchJump;
-    const jumpJustPressed = jumpPressed && !wasJumpPressed;
+    const jumpJustPressed = (jumpPressed && !wasJumpPressed) || heldJumpTap;
+    heldJumpTap = false;
     const downPressed = cursors.down.isDown || touchDown;
     const downJustPressed = downPressed && !wasDownPressed;
 
@@ -1658,7 +1667,7 @@ function update() {
     }
 
     // --- Jump Buffering ---
-    if (jumpPressed && !wasJumpPressed) {
+    if (jumpJustPressed) {
         jumpBufferTimer = JUMP_BUFFER_TIME;
     } else {
         jumpBufferTimer -= this.game.loop.delta;

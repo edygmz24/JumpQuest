@@ -22,4 +22,7 @@ Order: 1, 2, then 3, 4 and 5 in parallel (no shared files), then 6 and 7.
 
 ## Status
 
-- 1 to 5 done. 6: round 1 done, all findings fixed; round 2 to run on the pull request.
+All parts done; pull request #18 open. Review verdict after round 2: goal met.
+
+Left to check by hand: frame rate and touch on a real phone (caves and the
+machine world are the heaviest).

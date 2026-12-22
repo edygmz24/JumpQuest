@@ -657,7 +657,7 @@ const Alive = (() => {
                     parts.push(g);
                 }
             }
-            parts.push(add(l, 560, wall, -2.7).setOrigin(0, 0), add(l + p.width, 560, wall, -2.7).setOrigin(1, 0).setFlipX(true));
+            if (!cloudy) parts.push(add(l, 560, wall, -2.7).setOrigin(0, 0), add(l + p.width, 560, wall, -2.7).setOrigin(1, 0).setFlipX(true));
             if (L.light) for (let x = l + Math.min(110, p.width / 2); x < l + p.width; x += 220) {
                 const o = add(x, 576, 'hd_mote', -2.8).setAlpha(0.03);
                 Cinema.light(o, { r: 170, color: L.light, power: L.hot ? 0.75 : 0.5, flicker: 0.12 });
