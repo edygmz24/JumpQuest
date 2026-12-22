@@ -185,6 +185,11 @@ function campaignTextures(scene) {
         g.addColorStop(0, 'rgba(8,10,20,0.55)'); g.addColorStop(0.5, 'rgba(8,10,20,0.92)'); g.addColorStop(1, 'rgba(4,5,10,1)');
         ctx.fillStyle = g; ctx.fillRect(0, 0, 32, 48);
     });
+    hdTexture(scene, 'camp_pit_sky', 32, 60, ctx => {
+        const g = ctx.createLinearGradient(0, 0, 0, 60);
+        g.addColorStop(0, 'rgba(90,150,220,0)'); g.addColorStop(0.4, 'rgba(62,122,204,0.85)'); g.addColorStop(1, '#123a7c');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 32, 60);
+    });
 }
 
 function buildCampaignLevel(scene) {
@@ -194,8 +199,11 @@ function buildCampaignLevel(scene) {
 
     // Pits: darkness below the lip, so the gap reads as a drop
     (lvl.pits || []).forEach(p => {
-        // Above the clouds a pit is open sky (alive.js), not a dark hole
-        if (typeof hdLookActive !== 'undefined' && hdLookActive && hdBiome && hdBiome.ground.style === 'cloud') return;
+        // Above the clouds a pit is open sky, deepening, not a dark hole
+        if (typeof hdLookActive !== 'undefined' && hdLookActive && hdBiome && hdBiome.ground.style === 'cloud') {
+            scene.add.image(p.x, 540, 'camp_pit_sky').setOrigin(0.5, 0).setDisplaySize(p.width, 60).setDepth(-3);
+            return;
+        }
         scene.add.image(p.x, 556, 'camp_pit').setOrigin(0.5, 0).setDisplaySize(p.width, 48).setDepth(-3);
     });
 

@@ -620,13 +620,7 @@ const Alive = (() => {
         // It covers the plain dark block the campaign draws there.
         const G = hdBiome.ground, soil = parseInt(G.body[1].slice(1), 16), cloudy = G.style === 'cloud';
         const lip = parseInt((G.turf || G.surface || G.body)[G.turf || G.surface ? 1 : 0].slice(1), 16);
-        const bank = hdTexture(scene, 'al_bank_' + name, 256, cloudy ? 60 : 52, (ctx, w, h) => {
-            if (cloudy) {       // nothing down there: open sky, deepening
-                const sky = ctx.createLinearGradient(0, 0, 0, h);
-                sky.addColorStop(0, 'rgba(90,150,220,0)'); sky.addColorStop(0.4, 'rgba(62,122,204,0.85)'); sky.addColorStop(1, '#123a7c');
-                ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
-                return;
-            }
+        const bank = hdTexture(scene, 'al_bank_' + name, 256, 52, (ctx, w, h) => {
             const rnd = hdRandom(23), top = x => 5 + Math.sin(x / w * TAU * 3) * 1.2 + Math.sin(x / w * TAU * 7 + 2) * 0.8;
             const g = ctx.createLinearGradient(0, 4, 0, h);
             g.addColorStop(0, hdHex(hdMix(soil, 0x000000, 0.72))); g.addColorStop(1, hdHex(hdMix(soil, 0x000000, 0.94)));
@@ -652,7 +646,7 @@ const Alive = (() => {
                 owned.push(s); parts.push(s);
                 return s;
             };
-            strip(bank, cloudy ? 540 : 551, cloudy ? 60 : 52, 0).setDepth(-2.95);
+            if (!cloudy) strip(bank, 551, 52, 0).setDepth(-2.95);   // the campaign paints open sky there
             let a, b;
             if (L.soft) {
                 a = strip(body, 566, 119, 0).setAlpha(L.alpha); b = strip(body, 574, 119, 400).setAlpha(L.alpha * 0.8);
