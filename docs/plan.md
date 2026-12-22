@@ -22,4 +22,4 @@ Order: 1, 2, then 3, 4 and 5 in parallel (no shared files), then 6 and 7.
 
 ## Status
 
-- 1 done. 2 done. 3, 4, 5 in progress.
+- 1 to 5 done. 6 in progress.

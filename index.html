@@ -15,44 +15,85 @@
             justify-content: center;
             align-items: center;
             min-height: 100vh;
-            background-color: #1a1a2e;
+            background: #0b1026 radial-gradient(ellipse at 50% 42%, #2c3f86 0%, #161d48 45%, #080b1e 100%) fixed;
             font-family: Arial, sans-serif;
         }
         #game-container {
-            box-shadow: 0 0 20px rgba(0,0,0,0.3);
+            box-shadow: 0 0 0 1px rgba(140,170,255,0.18), 0 0 70px rgba(80,130,255,0.35), 0 18px 60px rgba(0,0,0,0.6);
         }
 
-        /* Splash screen */
+        /* Splash screen: the menu's sky and logo colours, so it hands over softly */
         #splash-screen {
             position: fixed;
             top: 0; left: 0; right: 0; bottom: 0;
-            background: #1a1a2e;
+            background: linear-gradient(#0d1538 0%, #2c4f9e 58%, #7fb4e0 100%);
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
             z-index: 9999;
+            overflow: hidden;
+            transition: opacity 0.5s ease-out;
         }
+        #splash-screen.leaving { opacity: 0; pointer-events: none; }
+        #splash-screen .hills { position: absolute; left: 0; bottom: 0; width: 100%; height: 34%; }
         #splash-screen h1 {
-            font-size: 56px;
-            color: #ffdd00;
-            text-shadow: 0 0 20px rgba(255,221,0,0.4), 0 3px 0 #b8860b;
+            position: relative;
             margin: 0;
-            animation: splashPulse 1.5s ease-in-out infinite;
+            font-size: min(13vw, 104px);
+            font-weight: 900;
+            line-height: 1;
+            letter-spacing: 0.02em;
+            white-space: nowrap;
+        }
+        #splash-screen h1 span {
+            display: inline-block;
+            color: #ffc53a;
+            text-shadow: 0 0.02em 0 #d9801a, 0 0.04em 0 #b8610f, 0 0.07em 0 #7a3a08, 0 0.13em 0.12em rgba(4,8,30,0.6);
+            animation: splashHop 1.5s ease-in-out infinite;
+        }
+        #splash-screen h1 span.b {
+            color: #6cc4ff;
+            text-shadow: 0 0.02em 0 #2f7fd8, 0 0.04em 0 #1f5cb0, 0 0.07em 0 #12357a, 0 0.13em 0.12em rgba(4,8,30,0.6);
+        }
+        #splash-screen .bar {
+            position: relative;
+            width: min(46vw, 300px);
+            height: 12px;
+            margin-top: 40px;
+            border-radius: 8px;
+            background: rgba(6,12,36,0.7);
+            box-shadow: 0 0 0 2px #0a1226, 0 0 0 3px rgba(255,255,255,0.25);
+            overflow: hidden;
+        }
+        #splash-screen .bar i {
+            position: absolute;
+            top: 2px; bottom: 2px; left: 0;
+            width: 38%;
+            border-radius: 6px;
+            background: linear-gradient(#fff0b0, #ffb52e);
+            animation: splashRun 1.3s ease-in-out infinite;
         }
         #splash-screen p {
-            color: #aaa;
-            font-size: 16px;
-            margin-top: 16px;
-            animation: splashDots 1.2s steps(4) infinite;
+            position: relative;
+            color: #e6eeff;
+            font-size: 15px;
+            font-weight: bold;
+            margin: 16px 0 0;
         }
-        @keyframes splashPulse {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.04); }
+        @keyframes splashHop {
+            0%, 45%, 100% { transform: translateY(0); }
+            20% { transform: translateY(-0.12em); }
         }
-        @keyframes splashDots {
-            0% { content: ''; }
-            100% { opacity: 0.5; }
+        @keyframes splashRun {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(265%); }
+        }
+        #splash-screen.still * { animation: none; }
+        #splash-screen.still .bar i { width: 100%; }
+        @media (prefers-reduced-motion: reduce) {
+            #splash-screen * { animation: none !important; }
+            #splash-screen .bar i { width: 100%; }
         }
 
         /* Non-blocking landscape suggestion toast */
@@ -105,24 +146,43 @@
             z-index: 100;
         }
         #touch-controls.visible { display: block; }
+        /* ui.js sets menu-open while a menu covers the game */
+        #touch-controls { transition: opacity 0.15s; }
+        #touch-controls.menu-open { opacity: 0; }
+        #touch-controls.menu-open .touch-btn { pointer-events: none; }
 
         .touch-btn {
             position: absolute;
             width: 75px; height: 75px;
             border-radius: 50%;
-            background: rgba(255,255,255,0.25);
-            border: 3px solid rgba(255,255,255,0.5);
+            box-sizing: border-box;
+            background: radial-gradient(circle at 50% 28%, rgba(160,190,255,0.42), rgba(22,34,86,0.5) 72%);
+            border: 2px solid rgba(255,255,255,0.6);
+            box-shadow: 0 4px 0 rgba(8,14,40,0.5), 0 6px 14px rgba(0,0,0,0.3), inset 0 0 0 3px rgba(10,18,52,0.35);
             color: white;
-            font-size: 28px;
+            transition: transform 0.07s, box-shadow 0.07s;
             display: flex; align-items: center; justify-content: center;
             pointer-events: all;
             user-select: none;
             -webkit-user-select: none;
             touch-action: none;
         }
-        .touch-btn:active {
-            background: rgba(255,255,255,0.45);
+        .touch-btn svg {
+            width: 36px; height: 36px;
+            fill: currentColor;
+            stroke: #0a1226; stroke-width: 1.6; stroke-linejoin: round; paint-order: stroke;
+            pointer-events: none;
         }
+        .touch-btn.pressed, .touch-btn:active {
+            background: radial-gradient(circle at 50% 40%, rgba(255,236,170,0.75), rgba(255,170,50,0.5) 75%);
+            border-color: #fff3c4;
+            box-shadow: 0 1px 0 rgba(8,14,40,0.5), 0 0 18px rgba(255,200,90,0.7);
+            transform: translateY(3px) scale(0.96);
+        }
+        #btn-jump   { background: radial-gradient(circle at 50% 28%, rgba(170,255,170,0.5), rgba(24,110,60,0.55) 72%); }
+        #btn-dash   { background: radial-gradient(circle at 50% 28%, rgba(255,214,140,0.5), rgba(160,84,14,0.55) 72%); }
+        #btn-action { background: radial-gradient(circle at 50% 28%, rgba(236,170,255,0.5), rgba(104,36,150,0.55) 72%); }
+        #touch-controls .pressed { background: radial-gradient(circle at 50% 40%, rgba(255,236,170,0.75), rgba(255,170,50,0.5) 75%); }
         #btn-left  { bottom: 20px; left: 20px; }
         #btn-right { bottom: 20px; left: 110px; }
         #btn-down  { bottom: 20px; left: 200px; }
@@ -134,9 +194,28 @@
 <body>
     <!-- Splash screen (removed by game.js create()) -->
     <div id="splash-screen">
-        <h1>JUMP QUEST</h1>
-        <p>Loading...</p>
+        <svg class="hills" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
+            <path fill="#3f7fae" d="M0 120Q140 20 300 110T620 90T1000 100V300H0Z"/>
+            <path fill="#2c6a5a" d="M0 190Q180 90 380 180T760 160T1000 190V300H0Z"/>
+            <path fill="#173c34" d="M0 250Q240 180 500 240T1000 230V300H0Z"/>
+        </svg>
+        <h1 aria-label="JUMP QUEST"><span style="animation-delay:0.00s">J</span><span style="animation-delay:0.08s">U</span><span style="animation-delay:0.16s">M</span><span style="animation-delay:0.24s">P</span> <span class="b" style="animation-delay:0.32s">Q</span><span class="b" style="animation-delay:0.40s">U</span><span class="b" style="animation-delay:0.48s">E</span><span class="b" style="animation-delay:0.56s">S</span><span class="b" style="animation-delay:0.64s">T</span></h1>
+        <div class="bar"><i></i></div>
+        <p>Loading&hellip;</p>
     </div>
+    <script>
+    // game.js calls remove() on the splash once the game is up: fade it, then go
+    (function() {
+        var el = document.getElementById('splash-screen');
+        var still = /[?&]nomotion=1/.test(location.search) ||
+            (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+        if (still) { el.classList.add('still'); return; }
+        el.remove = function() {
+            el.classList.add('leaving');
+            setTimeout(function() { Element.prototype.remove.call(el); }, 520);
+        };
+    })();
+    </script>
 
     <!-- Landscape suggestion toast for mobile portrait (non-blocking, auto-hides) -->
     <div id="rotate-toast">&#128241;&#8635; Tip: rotate to landscape for a bigger view</div>
@@ -148,12 +227,12 @@
 
     <!-- Touch control buttons (shown only on touch devices via JS below) -->
     <div id="touch-controls">
-        <div class="touch-btn" id="btn-left">&#9664;</div>
-        <div class="touch-btn" id="btn-right">&#9654;</div>
-        <div class="touch-btn" id="btn-down">&#9660;</div>
-        <div class="touch-btn" id="btn-action" style="visibility:hidden">&#10022;</div>
-        <div class="touch-btn" id="btn-dash">&#128168;</div>
-        <div class="touch-btn" id="btn-jump">&#9650;</div>
+        <div class="touch-btn" id="btn-left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4.5v15L5 12z"/></svg></div>
+        <div class="touch-btn" id="btn-right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4.5v15L19 12z"/></svg></div>
+        <div class="touch-btn" id="btn-down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8h15L12 19z"/></svg></div>
+        <div class="touch-btn" id="btn-action" style="visibility:hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/></svg></div>
+        <div class="touch-btn" id="btn-dash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5l8 7-8 7zM12 5l9 7-9 7z"/></svg></div>
+        <div class="touch-btn" id="btn-jump"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 9h-5v8H8v-8H3z"/></svg></div>
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
@@ -231,9 +310,9 @@
 
             function bindBtn(id, onStart, onEnd) {
                 var el = document.getElementById(id);
-                el.addEventListener('touchstart',  function(e) { e.preventDefault(); onStart(); }, { passive: false });
-                el.addEventListener('touchend',    function(e) { e.preventDefault(); onEnd();   }, { passive: false });
-                el.addEventListener('touchcancel', function(e) { e.preventDefault(); onEnd();   }, { passive: false });
+                el.addEventListener('touchstart',  function(e) { e.preventDefault(); el.classList.add('pressed'); onStart(); }, { passive: false });
+                el.addEventListener('touchend',    function(e) { e.preventDefault(); el.classList.remove('pressed'); onEnd();   }, { passive: false });
+                el.addEventListener('touchcancel', function(e) { e.preventDefault(); el.classList.remove('pressed'); onEnd();   }, { passive: false });
             }
 
             bindBtn('btn-left',  function() { touchLeft  = true;  }, function() { touchLeft  = false; });
