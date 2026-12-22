@@ -11,7 +11,6 @@ let endlessBest = parseInt(localStorage.getItem('jqEndlessBest')) || 0;
 let endlessSeed = 0;
 let endlessChunkIndex = 0;
 let endlessLastGeneratedX = 0;
-let endlessDistanceText = null;
 
 // Internal tracking arrays for cleanup
 let endlessObjects = [];       // { body, rect, type } — every spawned object
@@ -59,21 +58,14 @@ function startEndlessMode(scene) {
 
     // Set one life for endless mode
     lives = 1;
-    if (livesText) livesText.setText(typeof formatLivesHUD === 'function' ? formatLivesHUD(1) : '♥');
+    Hud.setLives(1);
+    Hud.endless(endlessBest);
 
     // Extend world bounds far to the right
     scene.physics.world.setBounds(0, 0, 999999, 600);
     scene.cameras.main.setBounds(0, 0, 999999, 600);
 
     updateEndlessHudTitle();
-
-    // Distance HUD (top center)
-    endlessDistanceText = scene.add.text(400, 10, 'Distance: 0m | Best: ' + endlessBest + 'm', {
-        fontSize: '16px',
-        fill: '#fff',
-        backgroundColor: '#000',
-        padding: { x: 10, y: 5 }
-    }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(1000);
 
     // Generate initial ground for first screen
     generateEndlessGround(scene, 0, 2400);
@@ -85,13 +77,12 @@ function startEndlessMode(scene) {
     endlessLastGeneratedX = 2400;
 }
 
-// The HUD panel otherwise keeps the base level's "LEVEL 1 OF 10" title.
-// With the HD look, runs tour several worlds, so the title names the
-// current one (hdlook.js calls this again on every world switch).
+// With the HD look, runs tour several worlds, so the HUD names the current
+// one (hdlook.js calls this again on every world switch).
 function updateEndlessHudTitle() {
-    if (!endlessMode || !levelNameText || !levelNameText.scene) return;
+    if (!endlessMode) return;
     const world = (typeof hdLookActive !== 'undefined' && hdLookActive && hdBiome) ? hdBiome.title : null;
-    levelNameText.setText(world ? 'ENDLESS RUN - ' + world : 'ENDLESS RUN');
+    Hud.setTitle(world ? 'ENDLESS  ·  ' + world.toUpperCase() : 'ENDLESS RUN');
 }
 
 // ========================
@@ -270,9 +261,7 @@ function updateEndlessMode(scene) {
 
     // Update distance
     endlessDistance = Math.max(endlessDistance, Math.floor(player.x / 10));
-    if (endlessDistanceText) {
-        endlessDistanceText.setText('Distance: ' + endlessDistance + 'm | Best: ' + endlessBest + 'm');
-    }
+    Hud.setDistance(endlessDistance);
 
     // Generate new chunks as player approaches the edge
     if (player.x > endlessLastGeneratedX - 800) {
@@ -372,9 +361,7 @@ function endEndlessMode(scene) {
     // Endless coins now participate in the persistent economy. There is no
     // first-clear bonus here because an endless run is not a level clear.
     const coinsBanked = typeof bankPendingCoins === 'function' ? bankPendingCoins() : 0;
-    if (walletText && typeof getDisplayCoins === 'function') {
-        walletText.setText('● ' + getDisplayCoins());
-    }
+    Hud.setCoins(getDisplayCoins());
 
     // The hit that ended the run shakes the camera; a kit screen must not move
     const cam = scene.cameras.main;
@@ -442,6 +429,5 @@ function cleanupEndlessMode() {
     endlessObjects = [];
     endlessPlatformRects = [];
     endlessCoinsCollected = 0;
-    endlessDistanceText = null;
     _endlessSeedState = 0;
 }

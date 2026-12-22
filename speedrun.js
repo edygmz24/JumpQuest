@@ -10,9 +10,6 @@ let showingSpeedrunSelect = false;
 let speedrunRecords = {};
 let speedrunRecordsLoaded = false;
 let speedrunSplits = [];
-let speedrunTimerDisplay = null;
-let speedrunPbDisplay = null;
-let speedrunSplitDisplay = null;
 let speedrunRestarting = false;
 
 function loadSpeedrunRecords() {
@@ -53,9 +50,6 @@ function formatSpeedrunDelta(ms) {
 
 function resetSpeedrunRunState() {
     speedrunSplits = [];
-    speedrunTimerDisplay = null;
-    speedrunPbDisplay = null;
-    speedrunSplitDisplay = null;
     speedrunRestarting = false;
 }
 
@@ -66,49 +60,16 @@ function beginSpeedrun(scene) {
     // A speedrun attempt ends on the first hit. This keeps auto-restart useful
     // and makes checkpoint comparisons consistent across attempts.
     lives = 1;
-    if (livesText) livesText.setText(typeof formatLivesHUD === 'function' ? formatLivesHUD(1) : '♥');
-    if (timerText) timerText.setVisible(false);
-
+    Hud.setLives(1);
     const record = getSpeedrunRecord(currentLevelIndex);
-    speedrunTimerDisplay = scene.add.text(400, 14, '0:00.00', {
-        fontSize: '34px',
-        fill: '#ffffff',
-        fontStyle: 'bold',
-        fontFamily: 'monospace',
-        stroke: '#000000',
-        strokeThickness: 5
-    }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(1100);
-
-    speedrunPbDisplay = scene.add.text(400, 52,
-        'SPEEDRUN  •  PB ' + (record ? formatSpeedrunTime(record.time) : '--:--.--'), {
-            fontSize: '12px',
-            fill: '#7fdcff',
-            fontFamily: 'monospace',
-            backgroundColor: '#000000',
-            padding: { x: 8, y: 3 }
-        }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(1100);
-
-    speedrunSplitDisplay = scene.add.text(784, 92, 'SPLITS\nNo checkpoints yet', {
-        fontSize: '12px',
-        fill: '#aaaaaa',
-        align: 'right',
-        fontFamily: 'monospace',
-        backgroundColor: '#000000',
-        padding: { x: 8, y: 5 }
-    }).setOrigin(1, 0).setScrollFactor(0).setDepth(1100);
+    Hud.speedrun(record ? formatSpeedrunTime(record.time) : '--:--.--');
 }
 
 function updateSpeedrunHUD(timeMs) {
-    if (!speedrunMode || !speedrunTimerDisplay) return;
-    speedrunTimerDisplay.setText(formatSpeedrunTime(timeMs));
-
+    if (!speedrunMode) return;
     const record = getSpeedrunRecord(currentLevelIndex);
-    if (record && record.time) {
-        const delta = timeMs - record.time;
-        speedrunTimerDisplay.setColor(delta <= 0 ? '#7dff9b' : '#ff8a8a');
-    } else {
-        speedrunTimerDisplay.setColor('#ffffff');
-    }
+    const ahead = record && record.time ? timeMs <= record.time : null;
+    Hud.setRun(formatSpeedrunTime(timeMs), ahead === null ? 0xffffff : (ahead ? 0x7dff9b : 0xff8a8a));
 }
 
 function recordSpeedrunCheckpoint(scene, checkpointIndex, timeMs) {
@@ -121,38 +82,20 @@ function recordSpeedrunCheckpoint(scene, checkpointIndex, timeMs) {
     const deltaText = delta === null ? 'FIRST' : formatSpeedrunDelta(delta);
     const color = delta === null || delta <= 0 ? '#7dff9b' : '#ff8a8a';
 
-    if (speedrunSplitDisplay) {
-        const firstVisible = Math.max(0, checkpointIndex - 2);
-        const rows = [];
-        for (let i = firstVisible; i <= checkpointIndex; i++) {
-            if (speedrunSplits[i] === undefined) continue;
-            const prior = record && Array.isArray(record.splits) ? record.splits[i] : null;
-            const splitDelta = prior === null || prior === undefined ? null : speedrunSplits[i] - prior;
-            rows.push(
-                'CP' + (i + 1) + '  ' +
-                formatSpeedrunTime(speedrunSplits[i]) + '  ' +
-                (splitDelta === null ? 'FIRST' : formatSpeedrunDelta(splitDelta))
-            );
-        }
-        speedrunSplitDisplay.setText('SPLITS\n' + rows.join('\n')).setColor(color);
+    // The last three splits, each green or red against the record
+    const rows = [];
+    for (let i = Math.max(0, checkpointIndex - 2); i <= checkpointIndex; i++) {
+        if (speedrunSplits[i] === undefined) continue;
+        const prior = record && Array.isArray(record.splits) ? record.splits[i] : null;
+        const splitDelta = prior === null || prior === undefined ? null : speedrunSplits[i] - prior;
+        rows.push({
+            text: 'CP' + (i + 1) + '  ' + formatSpeedrunTime(speedrunSplits[i]) + '  ' +
+                (splitDelta === null ? 'FIRST' : formatSpeedrunDelta(splitDelta)),
+            color: splitDelta === null || splitDelta <= 0 ? 0x7dff9b : 0xff8a8a
+        });
     }
-
-    const popup = scene.add.text(400, 88, 'CHECKPOINT ' + (checkpointIndex + 1) + '  ' + deltaText, {
-        fontSize: '18px',
-        fill: color,
-        fontStyle: 'bold',
-        fontFamily: 'monospace',
-        stroke: '#000000',
-        strokeThickness: 4
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(1200);
-    scene.tweens.add({
-        targets: popup,
-        y: 76,
-        alpha: 0,
-        duration: 1100,
-        ease: 'Power2',
-        onComplete: () => popup.destroy()
-    });
+    Hud.splits(rows);
+    Hud.banner('CHECKPOINT ' + (checkpointIndex + 1) + '  ' + deltaText, color, 30);
 }
 
 function completeSpeedrun(levelIndex, timeMs) {
@@ -183,18 +126,8 @@ function quickRestartSpeedrun(scene) {
     gameOver = true;
     scene.physics.pause();
 
-    const label = scene.add.text(400, 280, 'RUN RESET', {
-        fontSize: '36px',
-        fill: '#ff7777',
-        fontStyle: 'bold',
-        stroke: '#000000',
-        strokeThickness: 5
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(2200);
-
-    scene.time.delayedCall(220, () => {
-        if (label && label.destroy) label.destroy();
-        scene.scene.restart();
-    });
+    Hud.banner('RUN RESET', '#ff7777');
+    scene.time.delayedCall(220, () => scene.scene.restart());
 }
 
 function getGhostReplayAlpha() {

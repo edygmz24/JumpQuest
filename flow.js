@@ -16,38 +16,12 @@ const FLOW_IDLE_DRAIN = 7;      // while moving at a middling pace
 
 let flowMeter = 0;
 let flowTier = 0;
-let flowBar = null;
-let flowBarBg = null;
-let flowLabel = null;
 let _flowGlowFx = null;
-let flowHudShown = true;
 
 function resetFlowState() {
     flowMeter = 0;
     flowTier = 0;
-    flowBar = null;
-    flowBarBg = null;
-    flowLabel = null;
     _flowGlowFx = null;
-}
-
-function createFlowHUD(scene, x, y, shown) {
-    flowHudShown = shown !== false;
-    flowBarBg = scene.add.rectangle(x, y, 64, 6, 0x0a1220, 0.75);
-    flowBarBg.setOrigin(0, 0.5).setStrokeStyle(1, 0x0a1220).setScrollFactor(0).setDepth(100);
-    flowBar = scene.add.rectangle(x, y, 64, 6, 0xffdd44);
-    flowBar.setOrigin(0, 0.5).setScrollFactor(0).setDepth(100).setScale(0, 1);
-    // The label only speaks up when a tier is reached
-    flowLabel = scene.add.text(x + 70, y, '', {
-        fontSize: '11px', fill: '#ffaa22', fontStyle: 'bold', stroke: '#0a1220', strokeThickness: 3
-    }).setOrigin(0, 0.5).setScrollFactor(0).setDepth(100);
-    [flowBarBg, flowBar, flowLabel].forEach(o => { o.wideUI = true; o.setVisible(flowHudShown); });
-}
-
-function setFlowHUDVisible(visible) {
-    [flowBarBg, flowBar, flowLabel].forEach(obj => {
-        if (obj && obj.setVisible) obj.setVisible(visible && flowHudShown);
-    });
 }
 
 function flowAdd(amount) {
@@ -96,16 +70,7 @@ function updateFlowMeter(scene, delta, speedRatio, playerVisual) {
         flowTier = newTier;
     }
 
-    // HUD
-    if (flowBar) {
-        flowBar.setScale(flowMeter / FLOW_MAX, 1);
-        flowBar.setFillStyle(flowTier >= 2 ? 0xff6622 : (flowTier >= 1 ? 0xffaa22 : 0xffdd44));
-    }
-    if (flowLabel) {
-        const name = getFlowTierName();
-        flowLabel.setText(name);
-        flowLabel.setColor(flowTier >= 2 ? '#ff6622' : '#ffaa22');
-    }
+    Hud.setFlow(flowMeter / FLOW_MAX, flowTier);
 
     // Ambient tier particles trailing the player
     if (playerVisual) {

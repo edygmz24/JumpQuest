@@ -140,14 +140,12 @@ function levelBounds(lvl) {
 // ========================
 
 let campGems = [];
-let campGemHud = [];
 let campGemsRun = [false, false, false];   // picked up this attempt
 let campSecret = null;
 let secretExitTaken = false;
 
 function resetCampaignLevelState() {
     campGems = [];
-    campGemHud = [];
     campGemsRun = [false, false, false];
     campSecret = null;
     secretExitTaken = false;
@@ -206,19 +204,16 @@ function buildCampaignLevel(scene) {
         if (saved[i]) img.setAlpha(0.45);
         campGems.push({ x: g.x, y: g.y, img: img, slot: i, taken: false });
     });
-    if (lvl.gems && lvl.gems.length && campaignStoryMode()) {
-        for (let i = 0; i < 3; i++) {
-            const h = wideUI(scene.add.image(VIEW_W / 2 - 22 + i * 22, 44, saved[i] ? 'camp_gem' : 'camp_gem_empty'));
-            h.setScrollFactor(0).setDepth(100).setScale(0.7);
-            campGemHud.push(h);
-            if (typeof gameplayHudObjects !== 'undefined') gameplayHudObjects.push(h);
-        }
-    }
-
     if (lvl.secretExit) {
         const img = scene.add.image(lvl.secretExit.x, lvl.secretExit.y, 'camp_secret_flag').setOrigin(0.25, 1).setDepth(1);
         campSecret = { x: lvl.secretExit.x, y: lvl.secretExit.y, img: img };
     }
+}
+
+// Which gems to show as found in the HUD; null when gems do not count here
+function campaignHudGems() {
+    const has = currentLevel.gems && currentLevel.gems.length;
+    return has && campaignStoryMode() ? getLevelGems(currentLevelIndex) : null;
 }
 
 function updateCampaignLevel(scene) {
@@ -233,14 +228,11 @@ function updateCampaignLevel(scene) {
             campGemsRun[g.slot] = true;
             g.img.destroy();
             score += GEM_SCORE;
-            scoreText.setText(formatScoreHUD(score, highScores['level' + currentLevelIndex] || 0));
+            Hud.setScore(score);
             spawnParticles(scene, g.x, g.y, 0xff4fb8, 16, 80);
             showScorePopup(scene, g.x, g.y - 24, 'GEM!', '#ff8fd6');
             playSound('powerup');
-            if (campGemHud[g.slot]) {
-                campGemHud[g.slot].setTexture('camp_gem');
-                scene.tweens.add({ targets: campGemHud[g.slot], scale: 1.3, duration: 140, yoyo: true });
-            }
+            Hud.gem(g.slot, g.x, g.y);
             if (typeof flowAddSecret === 'function') flowAddSecret();
         }
     });
