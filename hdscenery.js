@@ -306,7 +306,7 @@ function hdMountainTexture(scene, key, opts) {
             }
         }
         ctx.putImageData(img, 0, 0);
-    });
+    }, 1);   // written pixel by pixel, so painted at its own size
 }
 
 // ========================

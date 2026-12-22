@@ -81,7 +81,7 @@ function goalPoleIntercept(scene) {
 
     const grabY = player.y;
     showScorePopup(scene, goalPole.x, grabY - 30, `${tier.label ? tier.label + ' ' : ''}+${tier.points}`, '#ffe680');
-    spawnParticles(scene, goalPole.x, grabY, 0xffe680, tier.coins ? 18 : 8, 70);
+    Juice.goal(goalPole.x, grabY, !!tier.coins);
     playSound(tier.coins ? 'powerup' : 'checkpoint');
     if (tier.coins) shakeCamera(scene, 18, 120);
 

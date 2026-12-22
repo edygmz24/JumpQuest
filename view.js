@@ -4,12 +4,13 @@
 // The playfield is 16:9. Menus, popups and mode HUDs were all laid out for
 // the original 800x600 screen, so rather than re-position hundreds of
 // objects they are drawn by a second camera whose 800px viewport is centred
-// in the wider canvas. The world (and the slim gameplay HUD, which is laid
-// out for the full width) stays on the main camera.
+// in the wider canvas. The world stays on the main camera. The gameplay HUD
+// and the kit menus, laid out for the full width, have a camera of their own
+// on top, so zoom, shake, blur and colour grading never touch them.
 //
-// Objects are sorted between the two cameras automatically, once, just
+// Objects are sorted between the three cameras automatically, once, just
 // before their first render:
-//   - obj.wideUI === true           -> main camera only (full-width HUD)
+//   - obj.wideUI === true           -> HUD camera only (full-width HUD, menus)
 //   - fixed to the screen, depth>=80 -> menu camera only (legacy 800px UI)
 //   - everything else                -> main camera only (the world)
 
@@ -20,6 +21,7 @@ const UI_X = Math.round((VIEW_W - UI_W) / 2);
 const UI_DEPTH_MIN = 80;
 
 let uiCamera = null;
+let hudCamera = null;
 let viewCurtains = [];
 
 // Marks an object as laid out for the full-width screen.
@@ -31,6 +33,8 @@ function wideUI(obj) {
 function setupViewCameras(scene) {
     uiCamera = scene.cameras.add(UI_X, 0, UI_W, VIEW_H);
     uiCamera.setName('ui');
+    hudCamera = scene.cameras.add(0, 0, VIEW_W, VIEW_H);
+    hudCamera.setName('hud');
 
     // Full-screen dimmers and flashes only cover the menu camera's 800px, so
     // these two strips repeat them over the margins.
@@ -51,11 +55,16 @@ function setupViewCameras(scene) {
             if (!o._viewSorted) {
                 o._viewSorted = true;
                 const fixed = o.scrollFactorX === 0 && o.scrollFactorY === 0;
-                if (!o.wideUI && fixed && o.depth >= UI_DEPTH_MIN) {
+                if (o.wideUI) {
                     main.ignore(o);
+                    uiCamera.ignore(o);
+                } else if (fixed && o.depth >= UI_DEPTH_MIN) {
+                    main.ignore(o);
+                    hudCamera.ignore(o);
                     o._viewUi = true;
                 } else {
                     uiCamera.ignore(o);
+                    hudCamera.ignore(o);
                 }
             }
             if (o._viewUi && o.type === 'Rectangle' && o.width === UI_W && o.height === VIEW_H &&
@@ -74,6 +83,7 @@ function setupViewCameras(scene) {
     scene.events.once('shutdown', () => {
         scene.events.off('prerender', sortObjects);
         uiCamera = null;
+        hudCamera = null;
         viewCurtains = [];
     });
 }

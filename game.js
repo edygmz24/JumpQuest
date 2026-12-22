@@ -404,6 +404,7 @@ let isTestMode = false;
 
 function preload() {
     // All art is generated procedurally in generateGameTextures()
+    setupHires();
 }
 
 // ========================
@@ -757,6 +758,7 @@ function create() {
     }
 
     // Reset game state
+    restartPending = false;
     gameOver = false;
     levelComplete = false;
     enemyRects = [];
@@ -888,6 +890,9 @@ function create() {
         ensureShadowTexture(this);
     }
 
+    Cinema.attach(this);
+    Juice.attach(this);
+
     // Load the current level
     loadLevel.call(this, currentLevelIndex);
 
@@ -906,8 +911,9 @@ function create() {
         if (typeof showDailyModifierHUD === 'function') showDailyModifierHUD(this);
     }
 
-    // Camera fade in for smooth transitions
-    this.cameras.main.fadeIn(300, 0, 0, 0);
+    // Open on the hero (or the middle of a menu)
+    const irisHome = irisPoint(this);
+    Cinema.iris(this, 'open', irisHome.x, irisHome.y);
 
     // Endless mode: skip menu/story, hide base level flag and enemies
     if (typeof endlessMode !== 'undefined' && endlessMode) {
@@ -1048,13 +1054,8 @@ function buildClassicBackdrop(theme, skyColor, groundColor, bgColor1, bgColor2) 
         buildWeather(this, theme.weather || null);
     }
 
-    // Camera vignette. WebGL only — Phaser.AUTO can fall back to Canvas, where
-    // postFX is undefined, so every effect call stays guarded.
-    const mainCam = this.cameras.main;
-    if (mainCam.postFX && typeof lowFxMode !== 'undefined' && !lowFxMode) {
-        mainCam.postFX.clear();
-        mainCam.postFX.addVignette(0.5, 0.5, 0.9, 0.32);
-    }
+    // Lighting, bloom and colour grade (cinema.js)
+    Cinema.setWorld(hdBiomeFor(currentLevel));
 
     // Ambient floating particles (fireflies at night, dust motes by day)
     const ambColor = isNight ? 0xffe28a : 0xffffff;
@@ -1837,14 +1838,8 @@ function update() {
             playSound('dash');
             if (typeof incrementStat === 'function') incrementStat('totalDashes', 1);
 
-            // Brief lens warp on the dash — sells the speed without a shader
-            const cam = this.cameras.main;
-            if (cam.postFX && typeof lowFxMode !== 'undefined' && !lowFxMode) {
-                const barrel = cam.postFX.addBarrel(1.06);
-                this.time.delayedCall(110, () => {
-                    if (cam.postFX) cam.postFX.remove(barrel);
-                });
-            }
+            Cinema.punch(0.9);
+            Cinema.kick(0.035, 260);
         }
     }
 
@@ -2029,10 +2024,6 @@ function update() {
         playerRect.rotation = dashDirection * 0.2;
     } else if (onGround && Math.abs(player.body.velocity.x) > 30) {
         playerRect.rotation = Math.sin(this.time.now * 0.025) * 0.07;
-        // Occasional running dust kicked up behind the player
-        if (Math.random() < 0.1) {
-            spawnParticles(this, player.x - lastFacingDir * 12, player.y + 14, 0xbbbbbb, 1, 12);
-        }
     } else {
         playerRect.rotation = 0;
     }
@@ -2074,9 +2065,9 @@ function update() {
         });
 
         // Landing dust particles
+        // (landing dust comes from juice.js)
         const fallSpeed = Math.abs(vy);
         if (fallSpeed > 200) {
-            spawnParticles(this, player.x, player.y + 16, 0x999999, 4, 30);
             if (fallSpeed > 400) {
                 shakeCamera(this, 15, 80);
             }
@@ -2477,7 +2468,7 @@ function update() {
                 yoyo: true,
                 ease: 'Power2'
             });
-            spawnParticles(this, cpData.body.x, cpData.body.y - 25, 0x00ff00, 10, 60);
+            Juice.checkpoint(cpData.body.x, cpData.body.y - 10);
             playSound('checkpoint');
             if (typeof recordSpeedrunCheckpoint === 'function') {
                 recordSpeedrunCheckpoint(this, checkpointIndex, levelTimer);
@@ -2685,9 +2676,8 @@ function collectCoin(player, coin) {
     }
     if (typeof flowAddCoin === 'function') flowAddCoin();
 
-    // Visual juice: gold particle burst + score popup + sound
-    const particleCount = comboMultiplier >= 2 ? 10 : 6;
-    spawnParticles(this, cx, cy, 0xffd700, particleCount, 40);
+    // Visual juice: gold burst + score popup + sound
+    Juice.coin(cx, cy, comboCount);
     const popupText = comboMultiplier > 1 ? `+${points} x${comboMultiplier}` : `+${points}`;
     const popupColor = comboMultiplier >= 2.5 ? '#ff4444' : comboMultiplier >= 2 ? '#ff8800' : comboMultiplier >= 1.5 ? '#ffdd00' : '#ffd700';
     showScorePopup(this, cx, cy - 10, popupText, popupColor);
@@ -2773,17 +2763,8 @@ function groundPoundImpact() {
     const py = player.y + 16;
 
     shakeCamera(this, 28, 140);
-    spawnParticles(this, px, py, 0xffffff, 14, 90);
-    spawnParticles(this, px, py, 0xaaddff, 8, 55);
+    Juice.pound(px, py);
     playSound('stomp');
-
-    const ring = this.add.circle(px, py, POUND_RADIUS);
-    ring.setStrokeStyle(3, 0x99ddff, 0.9).setDepth(9).setScale(0.2);
-    this.tweens.add({
-        targets: ring, scale: 1, alpha: 0,
-        duration: 260, ease: 'Quad.easeOut',
-        onComplete: () => ring.destroy()
-    });
 
     // Flyers stay immune, matching the normal stomp rules
     enemies.children.entries.slice().forEach(enemy => {
@@ -2835,7 +2816,7 @@ function hitSpring(playerObj, spring) {
         });
     }
 
-    spawnParticles(this, spring.x, spring.y - 10, 0xffdd66, wasPounding ? 12 : 7, wasPounding ? 70 : 45);
+    Juice.spring(spring.x, spring.y - 10, wasPounding);
     playSound('jump');
     if (wasPounding) shakeCamera(this, 18, 90);
 }
@@ -2905,8 +2886,7 @@ function stompEnemy(enemy) {
 
     // Visual juice
     const color = ENEMY_TYPES[enemy.enemyType]?.color || 0xff0000;
-    const particleCount = comboMultiplier >= 2 ? 12 : 8;
-    spawnParticles(this, ex, ey, color, particleCount, 50);
+    Juice.stomp(ex, ey, color);
     shakeCamera(this, 25, 100);
     const popupText = comboMultiplier > 1 ? `+${points} x${comboMultiplier}` : `+${points}`;
     showScorePopup(this, ex, ey - 20, popupText, '#ff4444');
@@ -2954,7 +2934,7 @@ function hitEnemy() {
 
     // Screen shake on hit + sound
     shakeCamera(this, 40, 150);
-    spawnParticles(this, player.x, player.y, 0xff0000, 6, 40);
+    Juice.hurt(player.x, player.y);
 
     // Decrease lives
     lives--;
@@ -3502,7 +3482,7 @@ function closePauseSettings() {
 function showPauseSettings(scene) {
     closePauseSettings();
 
-    const cx = VIEW_W / 2, cy = 318, pw = 440, ph = 420;
+    const cx = VIEW_W / 2, cy = 312, pw = 440, ph = 456;
     const top = cy - ph / 2;
     const s = UI.screen(scene, {
         id: 'pause-settings', depth: 1600, backdrop: 'dim', enter: 'pop',
@@ -3537,12 +3517,17 @@ function showPauseSettings(scene) {
         localStorage.setItem('jqColorblind', colorblindMode);
     }, { width: rowW });
 
-    s.button(cx, top + 306, 'Controls', {
+    // Shake, flashes, zoom and lens effects down to a minimum
+    s.toggle(cx, top + 298, 'Calm screen effects', Cinema.calm, (value) => {
+        Cinema.setCalm(value);
+    }, { width: rowW });
+
+    s.button(cx, top + 356, 'Controls', {
         role: 'neutral', width: rowW,
         onClick: () => toggleControlsPopup(scene)
     });
 
-    s.button(cx, top + 370, 'Back', {
+    s.button(cx, top + 416, 'Back', {
         role: 'neutral', size: 'sm', icon: 'back',
         onClick: () => closePauseSettings()
     });
@@ -3583,7 +3568,7 @@ function collectPowerUp(player, powerUp) {
 
     // Show notification
     showScorePopup(this, px, py - 20, config.name, '#ffffff');
-    spawnParticles(this, px, py, config.color, 10, 60);
+    Juice.pickup(px, py, config.color);
     playSound('powerup');
 
     // Set deactivation timer
@@ -3739,7 +3724,7 @@ function breakBlock(block) {
     block.disableBody(true, true);
 
     // Spawn particles
-    spawnParticles(this, bx, by, 0xc4a060, 8, 50);
+    Juice.smash(bx, by);
     shakeCamera(this, 15, 60);
 
     // Spawn contents
@@ -3815,7 +3800,7 @@ function triggerBoss() {
 
     // Camera effects
     shakeCamera(scene, 50, 400);
-    scene.cameras.main.flash(300, 68, 0, 102);
+    Juice.bossArrives(bossX, bossY);
 
     // Boss entrance sound
     playSound('bossRoar');
@@ -3918,7 +3903,7 @@ function damageBoss() {
     player.setVelocityY(-350);
 
     // Visual feedback
-    spawnParticles(scene, bossSprite.x, bossSprite.y, 0xff00ff, 12, 60);
+    Juice.bossHit(bossSprite.x, bossSprite.y, bossHP <= 0);
     shakeCamera(scene, 35, 200);
     showScorePopup(scene, bossSprite.x, bossSprite.y - 40, 'HIT! ' + bossHP + ' HP', '#ff00ff');
     playSound('bossHit');
@@ -4223,6 +4208,7 @@ function defeatBoss() {
         }
     });
 
+    Juice.bossFalls(savedBossX, savedBossY);
     playSound('bossDefeat');
 
     scene.time.delayedCall(1500, () => {
@@ -4292,44 +4278,8 @@ function defeatBoss() {
 // Visual Juice Functions
 // ========================
 
-const particlePool = [];
-const PARTICLE_POOL_MAX = 200;
-
 function spawnParticles(scene, x, y, color, count, speed) {
-    const particleCount = (typeof lowFxMode !== 'undefined' && lowFxMode)
-        ? Math.min(count, 4)
-        : count;
-    for (let i = 0; i < particleCount; i++) {
-        let particle;
-        if (particlePool.length > 0) {
-            particle = particlePool.pop();
-            particle.setPosition(x, y).setAlpha(1).setScale(1).setVisible(true).setActive(true);
-            particle.setFillStyle(color);
-        } else {
-            const size = 3 + Math.random() * 5;
-            particle = scene.add.rectangle(x, y, size, size, color);
-        }
-        const angle = Math.random() * Math.PI * 2;
-        const vel = speed * (0.5 + Math.random() * 0.5);
-        scene.tweens.add({
-            targets: particle,
-            x: x + Math.cos(angle) * vel,
-            y: y + Math.sin(angle) * vel - 20,
-            alpha: 0,
-            scaleX: 0,
-            scaleY: 0,
-            duration: 300 + Math.random() * 200,
-            ease: 'Power2',
-            onComplete: () => {
-                particle.setVisible(false).setActive(false);
-                if (particlePool.length < PARTICLE_POOL_MAX) {
-                    particlePool.push(particle);
-                } else {
-                    particle.destroy();
-                }
-            }
-        });
-    }
+    Juice.burst(x, y, color, count, speed);
 }
 
 function showScorePopup(scene, x, y, text, color) {
@@ -4350,6 +4300,7 @@ function showScorePopup(scene, x, y, text, color) {
 }
 
 function shakeCamera(scene, intensity, duration) {
+    if (Cinema.gentle) return;
     scene.cameras.main.shake(duration, intensity / 1000);
 }
 
@@ -4442,9 +4393,23 @@ function showCreditsScreen(scene, stats) {
     s.open();
 }
 
+// Where a circle wipe centres: the hero while playing, else mid-screen
+function irisPoint(scene) {
+    const menu = showingMenu || showingLevelSelect ||
+        (typeof showingSpeedrunSelect !== 'undefined' && showingSpeedrunSelect);
+    if (menu || !player) return { x: VIEW_W / 2, y: VIEW_H / 2 };
+    const cam = scene.cameras.main;
+    const x = player.x - cam.scrollX;
+    return { x: Phaser.Math.Clamp(x, 40, VIEW_W - 40), y: Phaser.Math.Clamp(player.y - cam.scrollY, 60, VIEW_H - 60) };
+}
+
+let restartPending = false;
 function restartWithTransition(scene) {
-    scene.cameras.main.fadeOut(300, 0, 0, 0);
-    scene.time.delayedCall(300, () => {
+    if (restartPending) return;
+    restartPending = true;
+    const at = irisPoint(scene);
+    Cinema.iris(scene, 'close', at.x, at.y, () => {
+        restartPending = false;
         scene.scene.restart();
     });
 }

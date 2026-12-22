@@ -2,7 +2,7 @@
 // UI kit: the shared look and behaviour of every menu ("storybook arcade")
 // ========================
 // One global, `UI`. Everything it draws is code-drawn (no image or font
-// files), sits on the main camera in full-width 1066x600 coordinates
+// files), sits on the HUD camera in full-width 1066x600 coordinates
 // (obj.wideUI = true, scrollFactor 0, see view.js) and works on the Canvas
 // renderer too (no postFX / preFX).
 //
@@ -103,11 +103,13 @@
 // ---- Notes for converting a screen ---------------------------------------
 //   - game.js already ignores Esc / R and skips update() while UI.isOpen(),
 //     and closing a screen sets wasJumpPressed so a held Space does not jump.
-//   - The legacy 800px menu camera (view.js) draws after the main camera, so
-//     old-style objects always appear ABOVE kit screens whatever their depth.
+//   - The legacy 800px menu camera (view.js) draws before the HUD camera, so
+//     old-style objects always appear BELOW kit screens whatever their depth.
 //     Convert a screen together with the popups it opens. While a modal kit
 //     screen is open the kit turns off input on that camera.
-//   - Camera fade / shake on the main camera also move kit screens.
+//   - Camera fade / shake / zoom on the main camera do not move kit screens.
+//     The world blurs behind an open modal screen (cinema.js); set
+//     screen.cinemaBlur = false to keep it sharp.
 //   - Panels and icons are drawn once into cached textures; everything else is
 //     live Graphics, so keep very large screens lean (WebGL redraws them).
 
@@ -1165,7 +1167,7 @@ const UI = (() => {
                 const g = this.scene.make.graphics({ add: false });
                 g.translateCanvas(tw / 2, padT + h / 2);
                 drawPanel(g, w, h, o);
-                g.generateTexture(key, tw, th);
+                hiresGenerate(g, key, tw, th);
                 g.destroy();
             }
             const img = this.scene.add.image(0, 0, key).setOrigin(0.5, (padT + h / 2) / th);

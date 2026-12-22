@@ -85,8 +85,15 @@ function hdRgba(c, a) {
 // not use it: putImageData ignores the scale.
 function hdTexture(scene, key, w, h, draw, blur) {
     if (scene.textures.exists(key)) return key;
-    const tex = scene.textures.createCanvas(key, w, h);
+    // Sharp art is painted larger (hires.js); blurred art and per-pixel
+    // painters gain nothing from it.
+    const bake = blur ? 1 : HIRES_BAKE;
+    const tex = scene.textures.createCanvas(key, Math.ceil(w * bake), Math.ceil(h * bake));
     const ctx = tex.getContext();
+    if (bake !== 1) {
+        ctx.scale(bake, bake);
+        hiresFixFrame(tex, w, h, bake);
+    }
     if (blur && blur > 1) {
         const small = document.createElement('canvas');
         small.width = Math.ceil(w / blur);
@@ -713,7 +720,10 @@ function hdLayer(scene, key, y, height, factor, depth, alpha) {
     const width = hdEndless()
         ? VIEW_W + HD_LOOP_TILE * 2
         : Math.ceil(VIEW_W + Math.max(0, currentLevel.worldWidth - VIEW_W) * factor) + 4;
-    const strip = scene.add.tileSprite(0, y, width, height, key).setOrigin(0, 0);
+    // Half a pixel in from the top, so smoothing cannot wrap the bottom row
+    // of the texture onto the top edge
+    const strip = scene.add.tileSprite(0, y + 0.5, width, height - 1, key).setOrigin(0, 0);
+    strip.tilePositionY = 0.5;
     strip.setScrollFactor(factor, 0).setDepth(depth);
     strip.hdDrift = 0;
     if (alpha !== undefined) strip.setAlpha(alpha);
@@ -848,17 +858,14 @@ function hdBuildScenery(scene, name) {
     hdBuildAmbient(scene, recipe.fx || {}, rnd, low);
 
     // Dark worlds: everything away from the player falls into shadow
-    if (recipe.light && recipe.light.darkness) {
+    // (the light map in cinema.js does this better wherever it can run)
+    if (recipe.light && recipe.light.darkness && !Cinema.active) {
         hdDarkness = scene.add.image(player ? player.x : 0, player ? player.y : 0, 'hd_darkness')
             .setScale(10.5, 6.5).setDepth(65).setAlpha(recipe.light.darkness);
     }
 
-    // Vignette, WebGL only (same cost as the classic look's)
-    const cam = scene.cameras.main;
-    if (cam.postFX && !low) {
-        cam.postFX.clear();
-        cam.postFX.addVignette(0.5, 0.5, 0.95, recipe.light ? 0.4 : 0.28);
-    }
+    // Lighting, bloom and colour grade for this world
+    Cinema.setWorld(name);
 
     hdScenery = scene.children.list.filter(o => !before.has(o));
     hdNoteWorldKeys(name, texBefore);
@@ -1045,6 +1052,7 @@ function hdBuildProps(scene, p, rnd, low) {
             } else {
                 scene.tweens.add({ targets: g, alpha: p.alpha * 0.4, scale: s * 0.85, duration: 1600 + rnd() * 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
             }
+            Cinema.light(g, { r: 150 * s, color: tint, power: p.anim === 'blink' ? 0.7 : 0.5 });
             hdOptional.push(g);
             loop(g);
         } else if (p.kind === 'torch') {
@@ -1052,6 +1060,7 @@ function hdBuildProps(scene, p, rnd, low) {
             const g = scene.add.image(x, y - 12, 'hd_glow').setScale(0.9).setTint(0xff9a3a)
                 .setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.7).setScrollFactor(p.f, 0).setDepth(66);
             scene.tweens.add({ targets: g, alpha: 0.45, scale: 0.8, duration: 90 + rnd() * 120, yoyo: true, repeat: -1, repeatDelay: rnd() * 200 });
+            Cinema.light(g, { r: 150, color: 0xff9a3a, power: 0.75, flicker: 0.25 });
             loop(torch);
             loop(g);
         } else if (p.kind === 'gear') {
@@ -1537,7 +1546,6 @@ function hdPostUpdate() {
         hdOptional = [];
         hdParticles = [];
         hdCritters = hdCritters.filter(c => c.kind === 'bird');
-        if (scene.cameras.main.postFX) scene.cameras.main.postFX.clear();
     }
 
     if (hdDarkness && player) hdDarkness.setPosition(player.x, player.y - 10);
