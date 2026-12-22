@@ -194,6 +194,8 @@ function buildCampaignLevel(scene) {
 
     // Pits: darkness below the lip, so the gap reads as a drop
     (lvl.pits || []).forEach(p => {
+        // Above the clouds a pit is open sky (alive.js), not a dark hole
+        if (typeof hdLookActive !== 'undefined' && hdLookActive && hdBiome && hdBiome.ground.style === 'cloud') return;
         scene.add.image(p.x, 556, 'camp_pit').setOrigin(0.5, 0).setDisplaySize(p.width, 48).setDepth(-3);
     });
 

@@ -1572,7 +1572,7 @@ function update() {
     }
     if (gameOver || levelComplete || isPaused || showingMenu || showingLevelSelect ||
         (typeof showingSpeedrunSelect !== 'undefined' && showingSpeedrunSelect) ||
-        (typeof UI !== 'undefined' && UI.isOpen())) {
+        (typeof UI !== 'undefined' && UI.isOpen()) || Cinema.holding) {
         return;
     }
 
@@ -2186,8 +2186,7 @@ function update() {
                 showScorePopup(this, player.x, player.y - 30, 'CLOSE!', '#ffffff');
                 if (typeof flowAddNearMiss === 'function') flowAddNearMiss();
                 // Brief white flash
-                const flash = this.add.rectangle(400, 300, 800, 600, 0xffffff, 0.2).setScrollFactor(0).setDepth(998);
-                this.tweens.add({ targets: flash, alpha: 0, duration: 100, onComplete: () => flash.destroy() });
+                Cinema.flash(0xffffff, 0.2, 140);
                 this._closeCallCooldown = true;
                 this.time.delayedCall(1000, () => { this._closeCallCooldown = false; });
             }
@@ -4117,7 +4116,9 @@ function showScorePopup(scene, x, y, text, color) {
 
 function shakeCamera(scene, intensity, duration) {
     if (Cinema.gentle) return;
-    scene.cameras.main.shake(duration, intensity / 1000);
+    const amount = Math.min(24, intensity) / 1000;
+    scene.cameras.main.shake(duration, amount);
+    Cinema.brace(amount * 2.2, duration);
 }
 
 function showCreditsScreen(scene, stats) {

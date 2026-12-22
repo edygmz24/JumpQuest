@@ -647,6 +647,31 @@ function hdPlayerTextures(scene) {
         ctx.fillStyle = '#ffffff'; ctx.fillRect(1.5, 1.8, 7, 1.2);
         ctx.fillStyle = 'rgba(27,31,46,0.8)'; ctx.fillRect(4.5, 1.8, 0.8, 1.2);
     });
+    // The same figure in two layers for menus: greys to tint, then the face
+    const ears = (ctx, inner) => [[8, -5, -0.3], [26, -5, 0.3]].forEach(([ex, ey, rot]) => {
+        ctx.save(); ctx.translate(ex, ey + 15); ctx.rotate(rot); ctx.translate(-6, -15);
+        hdDrawPlayerEar(ctx, inner);
+        ctx.restore();
+    });
+    hdTexture(scene, 'hd_menu_body', 34, 50, (ctx) => {
+        ctx.translate(0, 8);
+        ears(ctx, false);
+        hdDrawPlayerBody(ctx);
+    });
+    hdTexture(scene, 'hd_menu_face', 34, 50, (ctx) => {
+        ctx.translate(0, 8);
+        ctx.save(); ctx.beginPath(); ctx.rect(-4, -12, 42, 14); ctx.clip(); ears(ctx, true); ctx.restore();
+        hdDrawPlayerShine(ctx);
+        ctx.save(); ctx.translate(2, 5.5); hdDrawPlayerBand(ctx); ctx.restore();
+        [20, 28].forEach((x, i) => {
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.ellipse(x - 0.4, 14, 4 - i * 0.5, 4.8, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#141827';
+            ctx.beginPath(); ctx.ellipse(x + 0.5, 14.4, 2.1, 3, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath(); ctx.arc(x - 0.2, 13, 0.8, 0, Math.PI * 2); ctx.fill();
+        });
+    });
     // Flat composite for the ghost replay and dash afterimages
     hdTexture(scene, 'hd_tex_player', 34, 50, (ctx) => {
         ctx.translate(0, 8);
@@ -924,10 +949,12 @@ function hdTeardownScenery(scene) {
 function hdSwitchWorld(scene, name) {
     if (hdSwitching) return;
     hdSwitching = true;
-    const flash = scene.add.rectangle(400, 300, 800, 600, 0xffffff, 1)
+    // Under the HUD; only a thin veil for players who asked for calm
+    const flash = wideUI(scene.add.rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0xffffff, 1))
         .setScrollFactor(0).setDepth(80).setAlpha(0);
+    const soft = Cinema.gentle || !UI.theme.motion;
     scene.tweens.add({
-        targets: flash, alpha: 0.9, duration: 140, ease: 'Sine.easeIn',
+        targets: flash, alpha: soft ? 0.3 : 0.9, duration: 140, ease: 'Sine.easeIn',
         onComplete: () => {
             if (!hdLookActive) { flash.destroy(); return; }
             const oldName = hdBiomeName;

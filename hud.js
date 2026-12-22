@@ -813,7 +813,7 @@ const Hud = (() => {
             if (playing) {
                 m.age += dt;
                 if (!m.done && m.age > 0.8 && m.used()) { m.done = 0.001; paint(m.label, 0x8dffa8); }
-                if (!m.done && m.age > 14) m.done = 0.4;
+                if (!m.done && m.age > 7) m.done = 0.4;
             }
             if (m.done) m.done += dt;
             const near = Math.abs(hx - m.x) < m.w / 2 + 18 && hy > 556 && hy < 620;

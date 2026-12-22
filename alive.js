@@ -571,7 +571,7 @@ const Alive = (() => {
         molten: { top: '255,238,190', body: ['rgba(255,170,70,1)', 'rgba(170,50,14,1)'], drift: 18, drop: [0xffd080, 0xff8a30], light: 0xff8a3a, bubble: 0xffd080, hot: true },
         dust: { soft: true, rgb: '240,200,146', alpha: 0.42, drift: 20 },
         mist: { soft: true, rgb: null, alpha: 0.75, drift: 12, light: 0x7a70c0 },
-        cloud: { soft: true, rgb: '255,255,255', alpha: 1, drift: 12 }
+        cloud: { soft: true, rgb: '255,255,255', alpha: 0.12, drift: 12 }
     };
     function buildPits() {
         const list = !hdEndless() && currentLevel.pits || [];
@@ -620,10 +620,16 @@ const Alive = (() => {
         // It covers the plain dark block the campaign draws there.
         const G = hdBiome.ground, soil = parseInt(G.body[1].slice(1), 16), cloudy = G.style === 'cloud';
         const lip = parseInt((G.turf || G.surface || G.body)[G.turf || G.surface ? 1 : 0].slice(1), 16);
-        const bank = hdTexture(scene, 'al_bank_' + name, 256, 52, (ctx, w, h) => {
+        const bank = hdTexture(scene, 'al_bank_' + name, 256, cloudy ? 60 : 52, (ctx, w, h) => {
+            if (cloudy) {       // nothing down there: open sky, deepening
+                const sky = ctx.createLinearGradient(0, 0, 0, h);
+                sky.addColorStop(0, 'rgba(90,150,220,0)'); sky.addColorStop(0.4, 'rgba(62,122,204,0.85)'); sky.addColorStop(1, '#123a7c');
+                ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
+                return;
+            }
             const rnd = hdRandom(23), top = x => 5 + Math.sin(x / w * TAU * 3) * 1.2 + Math.sin(x / w * TAU * 7 + 2) * 0.8;
             const g = ctx.createLinearGradient(0, 4, 0, h);
-            g.addColorStop(0, hdHex(hdMix(soil, 0x000000, cloudy ? 0.1 : 0.55))); g.addColorStop(1, hdHex(hdMix(soil, cloudy ? 0x5a86c8 : 0x000000, 0.88)));
+            g.addColorStop(0, hdHex(hdMix(soil, 0x000000, 0.72))); g.addColorStop(1, hdHex(hdMix(soil, 0x000000, 0.94)));
             ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, h);
             for (let x = 0; x <= w; x += 4) ctx.lineTo(x, top(x));
             ctx.lineTo(w, h); ctx.fill();
@@ -631,7 +637,7 @@ const Alive = (() => {
                 const x = rnd() * w, y = 14 + rnd() * 34, r = 2 + rnd() * 7, dark = rnd() < 0.6;
                 hdWrap(w, off => { ctx.fillStyle = dark ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.06)'; ctx.beginPath(); ctx.ellipse(x + off, y, r, r * 0.55, 0, 0, TAU); ctx.fill(); });
             }
-            ctx.fillStyle = hdHex(hdMix(lip, 0x000000, cloudy ? 0 : 0.5));
+            ctx.fillStyle = hdHex(hdMix(lip, 0x000000, 0.68));
             ctx.beginPath(); ctx.moveTo(0, top(0));
             for (let x = 0; x <= w; x += 4) ctx.lineTo(x, top(x));
             for (let x = w; x >= 0; x -= 4) ctx.lineTo(x, top(x) + 3 + Math.abs(Math.sin(x / w * Math.PI * 22)) * (G.turf ? 4 : 1.2));
@@ -646,7 +652,7 @@ const Alive = (() => {
                 owned.push(s); parts.push(s);
                 return s;
             };
-            strip(bank, 551, 52, 0).setDepth(-2.95);
+            strip(bank, cloudy ? 540 : 551, cloudy ? 60 : 52, 0).setDepth(-2.95);
             let a, b;
             if (L.soft) {
                 a = strip(body, 566, 119, 0).setAlpha(L.alpha); b = strip(body, 574, 119, 400).setAlpha(L.alpha * 0.8);

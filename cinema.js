@@ -23,6 +23,7 @@
 //   Cinema.hold(ms)                   hit-stop: the world freezes for a beat
 //   Cinema.letterbox(on)              black film bars
 //   Cinema.iris(scene, 'close'|'open', x, y, done)   circle wipe
+//   Cinema.brace(amount, ms)   lean in while the camera shakes;  Cinema.holding
 //   Cinema.light(obj, { r, color, power, flicker })  a light that follows obj
 //   Cinema.spark(x, y, r, color, ms)  a light that flares up and dies away
 //
@@ -47,7 +48,11 @@ const CINEMA_WORLDS = {
 };
 
 const CINEMA_HEAD = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
+#else
+precision mediump float;
+#endif
 varying vec2 outTexCoord;
 uniform sampler2D uMainSampler;
 `;
@@ -157,7 +162,7 @@ void main() {
     float fringe = uFringe;
     if (uHaze > 0.0) {
         // Hot air: strongest just above the ground, gone by mid-screen
-        float band = smoothstep(0.62, 0.12, uv.y) * smoothstep(0.02, 0.10, uv.y);
+        float band = (1.0 - smoothstep(0.12, 0.62, uv.y)) * smoothstep(0.02, 0.10, uv.y);
         uv.x += sin(uv.y * 90.0 + uTime * 3.4) * 0.0009 * uHaze * band;
         uv.y += sin(uv.x * 46.0 + uTime * 2.3) * 0.0007 * uHaze * band;
     }
@@ -213,18 +218,18 @@ void main() {
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`;
 
+// Sizes of the working buffers, relative to the screen: near glow x2, wide
+// glow x2, light map, soft focus
+const CINEMA_SCALES = [0.25, 0.25, 0.125, 0.125, 0.125, 0.25];
+
 const CinemaPipeline = Phaser.Renderer.WebGL && Phaser.Renderer.WebGL.Pipelines ? class extends Phaser.Renderer.WebGL.Pipelines.PostFXPipeline {
     constructor(game) {
         super({
             game: game,
             name: 'CinemaPipeline',
             renderTarget: [
-                { scale: 1, autoResize: true },
-                { scale: 0.25, minFilter: 0, autoResize: true }, { scale: 0.25, autoResize: true },
-                { scale: 0.125, autoResize: true }, { scale: 0.125, autoResize: true },
-                { scale: 0.125, autoResize: true },
-                { scale: 0.25, autoResize: true }
-            ],
+                { scale: 1, autoResize: true }
+            ].concat(CINEMA_SCALES.map(() => ({ width: 1, height: 1 }))),
             shaders: [
                 { name: 'final', fragShader: CINEMA_FRAG_FINAL },
                 { name: 'bright', fragShader: CINEMA_FRAG_BRIGHT },
@@ -233,6 +238,28 @@ const CinemaPipeline = Phaser.Renderer.WebGL && Phaser.Renderer.WebGL.Pipelines 
                 { name: 'light', fragShader: CINEMA_FRAG_LIGHT }
             ]
         });
+    }
+
+    // Phaser takes a scale for its render targets but allocates them full size,
+    // so the small ones are sized here
+    fit() {
+        const r = this.renderer;
+        CINEMA_SCALES.forEach((scale, i) => {
+            const t = this.renderTargets[i + 1];
+            const w = Math.max(1, Math.round(r.width * scale)), h = Math.max(1, Math.round(r.height * scale));
+            if (t.width === w && t.height === h) return;
+            r.deleteFramebuffer(t.framebuffer);
+            r.deleteTexture(t.texture);
+            t.init(w, h);
+        });
+    }
+    onBoot() {
+        this.fit();
+        this.renderer.on('resize', this.fit, this);
+    }
+    destroy() {
+        if (this.renderer) this.renderer.off('resize', this.fit, this);
+        return super.destroy();
     }
 
     pass(name, source, target, uniforms) {
@@ -338,7 +365,7 @@ const Cinema = (() => {
     let lights = [], sparks = [], shocks = [];
     let flash = null, punchAmt = 0, kick = null, baseZoom = 1, zoomTween = null;
     let speedAmt = 0, softAmt = 0, greyAmt = 0;
-    let bars = null, wipe = null, held = 0;
+    let bars = null, wipe = null, held = 0, armed = false, brace = null;
 
     let calm = localStorage.getItem('jqCalmFx') === 'true';
     const systemCalm = (() => {
@@ -355,10 +382,11 @@ const Cinema = (() => {
         lights = []; sparks = []; shocks = [];
         flash = null; punchAmt = 0; kick = null; baseZoom = 1;
         if (zoomTween) { zoomTween = null; }
-        speedAmt = 0; softAmt = 0; greyAmt = 0; held = 0;
+        speedAmt = 0; softAmt = 0; greyAmt = 0; held = 0; brace = null;
         bars = null; wipe = null;
         setWorld('meadow');
         s.tweens.timeScale = 1;
+        s.time.timeScale = 1;
         const cam = s.cameras.main;
         on = false;
         if (CinemaPipeline && s.game.renderer.type === Phaser.WEBGL && !low()) {
@@ -370,6 +398,7 @@ const Cinema = (() => {
         s.events.on('postupdate', update);
         s.events.once('shutdown', () => {
             s.events.off('postupdate', update);
+            cam.resetPostPipeline();     // frees its buffers and shaders
             if (scene === s) { scene = null; on = false; }
         });
     }
@@ -411,13 +440,30 @@ const Cinema = (() => {
         zoomTween = scene.tweens.add({ targets: from, z, duration: ms, ease: 'Sine.easeInOut', onUpdate: () => { baseZoom = from.z; } });
     }
 
-    // Hit-stop. Slows physics and tweens to a crawl instead of pausing them,
-    // so nothing that listens for a pause reacts.
+    // Hit-stop. The whole simulation stands still: physics, tweens, delayed
+    // calls, and game.js skips its update (timers included) while `holding`.
+    // Nothing is paused as such, so nothing that listens for a pause reacts.
     function hold(ms) {
         if (!live() || gentle() || low()) return;
+        if (held <= 0) armed = false;     // game.js still finishes the frame it began in
         held = Math.max(held, ms);
-        scene.physics.world.timeScale = 12;
-        scene.tweens.timeScale = 0.1;
+        scene.physics.world.timeScale = 1e6;
+        scene.tweens.timeScale = 0.0001;
+        scene.time.timeScale = 0;
+    }
+    function release() {
+        held = 0;
+        const w = scene.physics.world;
+        w.timeScale = 1;
+        w._elapsed = 0;          // or the time held back would be spent in one leap
+        scene.tweens.timeScale = 1;
+        scene.time.timeScale = 1;
+    }
+
+    // Leans in a little for as long as a camera shake lasts, so the edges of
+    // screen-fixed backdrops stay out of sight
+    function braceFn(amount, ms) {
+        if (!brace || brace.a <= amount) brace = { a: amount, t: 0, ms };
     }
 
     // ---------- lights ----------
@@ -482,8 +528,9 @@ const Cinema = (() => {
         const ease = (v, to, rate) => v + (to - v) * (1 - Math.exp(-rate * dt));
 
         if (held > 0) {
+            armed = true;
             held -= scene.game.loop.delta;
-            if (held <= 0) { held = 0; scene.physics.world.timeScale = 1; scene.tweens.timeScale = 1; }
+            if (held <= 0) release();
         }
 
         // Zoom: slow moves plus quick kicks. Never below 1, which would show
@@ -494,6 +541,11 @@ const Cinema = (() => {
             const k = Math.min(1, kick.t / kick.ms);
             z += kick.a * Math.sin(Math.min(1, k * 3) * Math.PI / 2) * (1 - k) * (1 - k);
             if (k >= 1) kick = null;
+        }
+        if (brace) {
+            brace.t += ms;
+            z = Math.max(z, 1 + brace.a * Math.min(1, brace.t / 40, Math.max(0, 1 + (brace.ms - brace.t) / 160)));
+            if (brace.t > brace.ms + 160) brace = null;
         }
         z = Math.max(1, z);
         if (Math.abs(cam.zoom - z) > 0.0001) cam.setZoom(z);
@@ -615,7 +667,8 @@ const Cinema = (() => {
 
     return {
         params, attach, disable, setWorld, shock, punch, flash: flashFn, kick: kickFn, zoomTo, hold,
-        light, spark, letterbox, iris,
+        light, spark, letterbox, iris, brace: braceFn,
+        get holding() { return armed && held > 0; },
         get active() { return on; },
         get dark() { return !!(world && world.ambient); },
         get gentle() { return gentle(); },

@@ -111,10 +111,11 @@ function logoLetter(scene, ch, ink) {
 // The player, as shown in menus: current colour and hat, feet at 0,0
 function menuHero(scene) {
     const c = scene.add.container(0, 0);
-    const img = scene.add.image(0, 0, scene.textures.exists('hd_tex_player') ? 'hd_tex_player' : 'tex_player');
+    const img = scene.add.image(0, 0, scene.textures.exists('hd_menu_body') ? 'hd_menu_body' : 'tex_player');
     img.setOrigin(0.5, 1);
     if (typeof applyPlayerColor === 'function') applyPlayerColor(img, 0);
     c.add(img);
+    if (img.texture.key === 'hd_menu_body') c.add(scene.add.image(0, 0, 'hd_menu_face').setOrigin(0.5, 1));
     if (typeof drawPlayerHat === 'function') {
         drawPlayerHat(scene, { x: 0, y: 16 - img.displayHeight + (img.texture.key === 'tex_player' ? 0 : 8) }, false).forEach(o => c.add(o));
     }

@@ -22,4 +22,4 @@ Order: 1, 2, then 3, 4 and 5 in parallel (no shared files), then 6 and 7.
 
 ## Status
 
-- 1 to 5 done. 6 in progress.
+- 1 to 5 done. 6: round 1 done, all findings fixed; round 2 to run on the pull request.

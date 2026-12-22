@@ -44,8 +44,11 @@ function hiresWanted() {
     return Math.max(1, Math.min(HIRES_MAX, Math.ceil(fit * 4 - 0.2) / 4));
 }
 
+let hiresCap = HIRES_MAX;      // lowered for good when the device cannot keep up
+
 function setHiresScale(scale) {
     if (!hiresActive) return;
+    scale = Math.min(scale, hiresForced !== null ? HIRES_MAX : hiresCap);
     const renderer = game.renderer;
     const w = Math.round(VIEW_W * scale), h = Math.round(VIEW_H * scale);
     hiresScale = w / VIEW_W;
@@ -53,6 +56,12 @@ function setHiresScale(scale) {
     game.canvas.width = w;
     game.canvas.height = h;
     renderer.resize(w, h);
+}
+
+// For devices that cannot keep up; lasts until the page is reloaded
+function capHires(scale) {
+    hiresCap = Math.min(hiresCap, scale);
+    if (hiresForced === null) setHiresScale(hiresWanted());
 }
 
 // Called once from preload(), when the renderer exists
@@ -90,9 +99,10 @@ function setupHires() {
     window.addEventListener('resize', () => {
         clearTimeout(timer);
         timer = setTimeout(() => {
-            if (typeof lowFxMode === 'undefined' || !lowFxMode) setHiresScale(hiresWanted());
+            setHiresScale(hiresWanted());
         }, 250);
     });
+    if (typeof lowFxMode !== 'undefined' && lowFxMode) hiresCap = 1;
     setHiresScale(hiresWanted());
 }
 
